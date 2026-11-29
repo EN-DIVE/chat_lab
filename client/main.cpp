@@ -1,4 +1,4 @@
-// client.cpp 
+// client.cpp_最终版
 #include "protocol.h"
 
 #include <arpa/inet.h>
@@ -18,9 +18,8 @@
 
 namespace {
 
-// 主线程和接收线程都会写终端，主线程-上行发数据，接收线程-接受server传来的数据
-// 主线程也会打印 如：'>'给你提示输出
-std::mutex g_out_mu;//全局输出锁，有c-s一问一答，也有s推送，两种输出不要竞态
+// 主线程-登录&上行发数据，接收线程-接受server传来的数据
+std::mutex g_out_mu;//全局输出锁
 
 //线程安全的打印，主要用于本地打印、回显等。这是敲完一行回车之后再打印的
 //此时，回车符使得prompt_shown=false，本身就会开始打>，不需要再擦掉重打（这个是saypush）
@@ -31,11 +30,10 @@ void say(const std::string& s) {
 
 std::atomic<bool> g_running{true}; //接收线程发现断线时置false，主线程据此退出
 
-//提示符状态。屏幕上有没有 "> " 由它说了算，避免重复打印
-std::atomic<bool> g_prompt_shown{false}; //全局提示词展示，原子变量无锁安全
-// 标准输出是不是终端。用管道跑测试时不能发 ANSI 光标指令，否则输出里全是转义符
-//只有确定输出是给人看的终端窗口，才去执行擦行、重绘提示符这种花哨操作；
-//如果输出是给机器读、存日志、自动化测试，就关掉所有 ANSI 魔法控制码，只输出干净纯文本，不乱加东西。
+//提示符状态。
+std::atomic<bool> g_prompt_shown{false}; //原子变量无锁安全
+
+//输出-终端-可以擦行、重绘提示符；给机器读、存日志等等，就关掉所有ANSI控制码，只输出干净纯文本，不乱加东西。
 bool g_tty = false; //true-终端
 
 // 显示提示符（已有就不重复打）

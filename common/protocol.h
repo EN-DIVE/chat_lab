@@ -1,5 +1,4 @@
 // protocol.h 
-//
 // 协议：一帧=一行UTF-8文本+'\n'. 字段之间用|隔开
 // LineBuffer--按/n把字节流切成一条条完整的行；sendLine--调用sendall发送，在末尾加上/n；split--按|切割字段
 #pragma once

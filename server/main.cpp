@@ -1,4 +1,4 @@
-// server.cpp
+// server.cpp_最终版
 #include "protocol.h"
 
 #include <arpa/inet.h>
@@ -21,8 +21,7 @@
 
 namespace {
 
-// 多个连接线程都会写日志，不加锁会出现两行粘在一起
-std::mutex g_log_mu;//globle log mutex全局日志锁
+std::mutex g_log_mu;//globle log mutex 全局日志锁
 
 // HH:MM:SS，抓包式日志的时间戳
 std::string nowStamp() {
@@ -34,19 +33,20 @@ std::string nowStamp() {
     return buf;
 }
 
-void logMsg(const std::string& msg) { //logMsg 的本质不是 “日志打印函数”，是**多线程安全的打印函数**，锁才是灵魂
-    std::lock_guard<std::mutex> lk(g_log_mu);//lock_guard 自动锁，创建函数自动lock，离开大括号自动unlock--让它一旦开始日志函数就先lock锁住，等到打印完成之后出括号再自动解锁
+//logMsg 日志打印函数
+void logMsg(const std::string& msg) { 
+    std::lock_guard<std::mutex> lk(g_log_mu);//lock_guard 自动锁，创建函数自动lock，离开大括号自动unlock
     std::cout << "[" << nowStamp() << "] " << msg << "\n" << std::flush;//时间戳 + flush强行把缓冲区内容刷到终端，实时看到日志
 }
 
-// 判断是不是全空白 空格和tab
+//判断是不是全空白 空格和tab
 bool isBlank(const std::string& s) {
     return s.find_first_not_of(" \t") == std::string::npos;//找第一个不是空格、也不是 tab 的字符的位置
 }
 
-// fd 谁创建谁负责关闭：这里交给析构函数，线程结束时自动 close
-struct Client { //新建client结构体
-    int fd = -1; //socket，//fd 是这条 TCP 连接的句柄，内核早就记住了这条连接的四元组：(本机 IP, 本机端口，对端 IP, 对端端口)；fd 只是给你用户态程序用的一个 “快捷编号”，用来查内核里那张四元组表。
+//新建client结构体
+struct Client { 
+    int fd = -1; //fd编号 代表四元组(本机 IP, 本机端口，对端 IP, 对端端口)；
     std::string ip;
     int port = 0; //ip port 是client的地址
     std::string name;  // 用户昵称，空串 = 还没登录
@@ -57,10 +57,10 @@ struct Client { //新建client结构体
     }
 
     std::string tag() const { return ip + ":" + std::to_string(port); }//打印client地址的函数
-    bool loggedIn() const { return !name.empty(); }  // 判断是否登录，已登录-empty=false-！取反-true，未登录-false
+    bool loggedIn() const { return !name.empty(); }  //判断是否登录，已登录->empty=false->！取反-true，未登录-false
 };
 
-std::atomic<int> g_active{0};  // 当前TCP连接数(开着的线程数)，和后续登录计数无关！仅用于日志，统计当前在线客户端数量，g_active.load() // 读取当前值
+std::atomic<int> g_active{0};  // 当前TCP连接数(开着的线程数)，和后续登录计数无关！仅用于日志，统计当前在线客户端数量，g_active.load() 原子变量读取当前值
 
 // online表，昵称 -> 连接。value 用 shared_ptr，广播时连接对象不会被析构
 std::mutex g_online_mu;//用户online表配套锁
@@ -71,7 +71,7 @@ constexpr std::size_t kOfflineCap = 20; //每人最多存 20 条，超出丢最�
 std::mutex g_offline_mu;//离线表配套锁
 std::map<std::string, std::vector<std::string>> g_offline; //离线表，key-收件人昵称 value-待投递的完整协议行（vector）
 
-// 所有发给这个客户端的数据统一走这个函数，强制上锁，统一规范。“广播时多个线程写同一连接”
+// 所有发给客户端的数据统一走这个函数。
 bool sendTo(Client& c, const std::string& line) {
     //发出方向（s->c）的抓包日志。放在锁外打，日志锁和写锁不嵌套
     logMsg("[S->C] " + (c.name.empty() ? c.tag() : c.name) + " " +
@@ -135,8 +135,8 @@ bool validName(const std::string& name, std::string& why) { //昵称合法性校
     return true;
 }
 
-// LOGIN|昵称。成功登记 online 表并回 OK；失败回 ERR，连接保留（客户端可以改个名再来）
-void handleLogin(const std::shared_ptr<Client>& c, const std::vector<std::string>& f) { //处理login业务，f是split切出的字段vector
+// 处理登录，LOGIN|昵称。f是split切出的字段vector。成功登记 online 表并回 OK；失败回 ERR，连接保留（客户端可以改个名再来）
+void handleLogin(const std::shared_ptr<Client>& c, const std::vector<std::string>& f) { 
     if (c->loggedIn()) { //判断连接是否登陆过，不能重复登陆
         sendTo(*c, "ERR|BAD_FORMAT|已经用 " + c->name + " 登录过了");
         return;
@@ -145,7 +145,7 @@ void handleLogin(const std::shared_ptr<Client>& c, const std::vector<std::string
         sendTo(*c, "ERR|BAD_FORMAT|用法: LOGIN 昵称"); //说明文字里不能再出现 '|'
         return;
     }
-    //以上其实client不会犯错，但是server不可以信任client！健壮性。
+    //以上其实client不会犯错，但是server不可以信任client！
 
     const std::string& name = f[1];//f[1]是昵称名，后续所有昵称名都用name指代
     std::string why;
@@ -249,7 +249,7 @@ void handlePriv(const std::shared_ptr<Client>& c, const std::vector<std::string>
     }
 }
 
-// 连接结束摘表，否则昵称永远被占，重连就是 NAME_TAKEN
+// 连接结束摘表
 void onDisconnect(const std::shared_ptr<Client>& c) { //下线清理函数
     if (!c->loggedIn()) return; //如果登陆状态时false，根本没登陆，不要操作online表
 
@@ -315,7 +315,7 @@ Action handleLine(const std::shared_ptr<Client>& c, const std::string& line) { /
     return Action::Keep;
 }
 
-// 单条连接的收发循环：第 1 块的逻辑原样搬进来，只是行号变成局部变量
+// 单条连接的收发循环
 void serveOne(const std::shared_ptr<Client>& c) {
     chat::LineBuffer lines;
     char buf[4096];
@@ -363,7 +363,7 @@ void serveOne(const std::shared_ptr<Client>& c) {
     }
 }
 
-// 一个线程的生命周期：登记 -> 收发 -> 注销。shared_ptr 保证 Client 活到线程结束
+// 一个线程的生命周期：登记 -> 收发 -> 注销。
 void handleClient(std::shared_ptr<Client> c) { //线程入口函数
     logMsg("客户端已连接: " + c->tag() + "（当前连接数 " +
            std::to_string(g_active.load()) + "）");
