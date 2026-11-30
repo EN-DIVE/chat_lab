@@ -8,6 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # 第 2 块起服务端用 std::thread，必须有 -pthread
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED) # 第二版第三步：密码哈希用 libcrypto 的 SHA-256
 
 if(MSVC)
     add_compile_options(/W4)
@@ -26,9 +27,9 @@ target_link_libraries(chat_server PRIVATE chat_common)
 add_executable(chat_client client/main.cpp)
 target_link_libraries(chat_client PRIVATE chat_common)
 
-# 第二版：手写 HTTP 服务端（静态文件 + 后续 /api）
+# 第二版：手写 HTTP 服务端（静态文件 + /api）
 add_executable(chat_web_server server/web_server.cpp)
-target_link_libraries(chat_web_server PRIVATE chat_common)
+target_link_libraries(chat_web_server PRIVATE chat_common OpenSSL::Crypto)
 
 enable_testing()
 

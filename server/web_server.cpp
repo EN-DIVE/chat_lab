@@ -1,10 +1,10 @@
-// web_server.cpp —— 第二版第二步：HTTP 路由与 JSON
+// web_server.cpp —— 第二版第三步：注册、登录与会话
 //
-// 第一步只把静态文件发出去；这一步补齐 HTTP 的另一半：
-//   1. 按 Content-Length 把请求体读完整（body 是二进制，不能靠字符串找结尾）；
-//   2. 增加 /api 路由：GET /api/ping、POST /api/echo；
-//   3. 统一 JSON 响应与 JSON 错误格式；
-//   4. 静态文件逻辑保持第一步的做法。
+// 第二步解决了“怎么收发 JSON”；这一步解决“我是谁”：
+//   1. 用户表：只存“随机盐 + SHA-256(盐:密码)”，不存明文；
+//   2. 登录成功发一个随机 token，服务端 sessions 表里记 token -> 用户名；
+//   3. 之后的请求用 Authorization: Bearer <token> 认人，不信任请求体里的名字；
+//   4. 新增 /api/register、/api/login、/api/logout、/api/me。
 //
 // 运行：./web_server [端口] [静态目录]     默认 8080 web
 // 约定：从仓库根目录启动，web 目录是相对路径
@@ -15,14 +15,18 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <openssl/sha.h> //第三步：SHA-256（libssl-dev 已装，链接 OpenSSL::Crypto）
+
 #include <cerrno>
 #include <csignal>
 #include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <nlohmann/json.hpp> //JSON 序列化/解析
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 
@@ -53,6 +57,8 @@ struct Request {
     std::string method;   // GET / POST ...
     std::string path;     // 不含查询串，例如 /index.html
     std::string version;  // HTTP/1.1
+    //请求头部
+    std::map<std::string, std::string> headers;
     //body
     std::string body;     //请求体（GET 为空，POST 按 Content-Length 读）
 };
@@ -102,6 +108,14 @@ std::string toLower(std::string s) {
     return s;
 }
 
+//去掉字符串两端的空格和tab（Content-Length: 12 冒号后面有空格！）
+std::string trim(const std::string& s) {
+    std::size_t begin_ = s.find_first_not_of(" \t"); //集合匹配，从字符串开头往后找，找到第一个不是空格、不是 tab的字符的下标，存入begin_。
+    if (begin_ == std::string::npos) return "";//全是空格
+    std::size_t end_ = s.find_last_not_of(" \t");
+    return s.substr(begin_, end_ - begin_ + 1);
+}
+
 // 读请求体：body 由 readRequestBody 按 Content-Length 单独读。
 // 返回 0 成功；400 Content-Length 非法；411 POST 没有 Content-Length；413 body 超过上限；-1 连接出错。
 int readRequestBody(int fd, const std::string& head, Request& req) {
@@ -109,12 +123,10 @@ int readRequestBody(int fd, const std::string& head, Request& req) {
     std::size_t end = head.find("\r\n\r\n"); //头部结束位置
     if (end == std::string::npos) return 400; // readRequestHead 已保证能找到
 
-    std::size_t contentLength = 0;
-    bool hasLength = false;
     std::size_t pos = head.find("\r\n"); // 先跳过请求行
     if (pos == std::string::npos) return 400;
 
-    //在头部除请求行外，一行行扫content-length
+    //头部除请求行外一行行扫，存进req.headers,key统一小写
     pos += 2;//跳过\r\n
     while (pos < end) {
         std::size_t eol = head.find("\r\n", pos);
@@ -125,19 +137,22 @@ int readRequestBody(int fd, const std::string& head, Request& req) {
         std::size_t colon = header.find(':');
         if (colon != std::string::npos) {
             std::string key = toLower(header.substr(0, colon));
-            if (key == "content-length") {
-                try {
-                    contentLength = static_cast<std::size_t>(std::stoul(header.substr(colon + 1)));//string to unsigned long，字符串数字转成无符号整数
-                    hasLength = true;
-                } catch (...) {
-                    return 400; // 非数字
-                }
-            }
+            req.headers[key] = trim(header.substr(colon + 1));
         }
         pos = eol + 2;//下一行
     }
 
-    if (req.method == "POST" && !hasLength) return 411; // POST 必须说明 body 多长
+
+    std::size_t contentLength = 0; // 默认 0：没有 Content-Length 就是空 body
+    auto it = req.headers.find("content-length");
+    if (it != req.headers.end()) {
+        try {
+            contentLength = static_cast<std::size_t>(std::stoul(it->second));//string to unsigned long，字符串数字转成无符号整数
+        } catch (...) {
+            return 400; // 非数字
+        }
+    }
+
     if (contentLength > kMaxBody) return 413;
 
     // recv 读头时可能多读了 body 的前半截，这里要接着用
@@ -218,6 +233,218 @@ bool readFile(const std::string& path, std::string& out) { //path 磁盘文件�
     return true;
 }
 
+// 第三步：用户与会话（内存版）
+
+// 用户表只存“盐 + 哈希”，不存明文密码
+struct User {
+    std::string salt; // 每个用户独立随机盐（十六进制）
+    std::string hash; // SHA256(salt + ":" + password) 的十六进制（加salt后密码）
+};
+
+std::mutex g_auth_mu; //全局登录锁，保护 g_users 和 g_sessions（两把表共用一把锁，临界区都很短）
+std::map<std::string, User> g_users;        //用户名 -> 盐+哈希密码
+std::map<std::string, std::string> g_sessions; //token -> 用户名
+
+//in 二进制字节-> out 十六进制字符串string。SHA256算出来是二进制，不方便存、不方便传输，转成 hex。
+std::string toHex(const unsigned char* data, std::size_t len) {
+    static const char* digits = "0123456789abcdef"; //digit数组
+    std::string out;
+    out.reserve(len * 2); //提前扩容，一个字节8bit，占两个十六进制字符 16*16=256
+    for (std::size_t i = 0; i < len; ++i) {
+        out += digits[data[i] >> 4]; //右移4位，拿到前一半4个bit->对应一个十六进制字符
+        out += digits[data[i] & 0x0f]; //&与 0x0f是0000 1111，拿到后一半4bits
+    }
+    return out;
+}
+
+//out 16string；生成指定字节数的随机十六进制串
+std::string randomHex(std::size_t bytes) {
+    std::random_device rd;
+    std::string out;
+    out.reserve(bytes * 2);//同上，一个字节两位十六进制字符
+    for (std::size_t i = 0; i < bytes; ++i) {
+        unsigned char v = static_cast<unsigned char>(rd() & 0xff);//rd随机抽一个很大数字，0xff 1111 1111 只保留最后8位-1个字节
+        out += toHex(&v, 1); //直接复用咱们刚才写好的toHex！
+    }
+    return out;
+}
+
+
+//in文本字符串，对于SHA256就是字节流 -> out 16string ；计算 SHA-256 的十六进制
+std::string sha256Hex(const std::string& data) {
+    unsigned char digest[SHA256_DIGEST_LENGTH]; //SHA256_DIGEST_LENGTH就是常量 32，SHA256 固定输出 32 字节，digest摘要（哈希结果数组），一个unsigned char 8bits
+    SHA256(reinterpret_cast<const unsigned char*>(data.data()), data.size(), digest);//二进制字节，data算完哈希之后，塞到digest数组里
+    return toHex(digest, SHA256_DIGEST_LENGTH);
+}
+
+//in salt-16string & password-文本string -> out 16string；加盐哈希：salt 是每人不同的随机串，密码相同哈希也不同
+std::string hashPassword(const std::string& salt, const std::string& password) {
+    return sha256Hex(salt + ":" + password);
+}
+
+// 合法用户名：1~16 字节，不含空格、逗号、竖线和控制字符
+bool validUsername(const std::string& name) {
+    if (name.empty() || name.size() > 16) return false;
+    for (unsigned char ch : name) {
+        if (ch < 0x20 || ch == 0x7f) return false; //拒绝控制符
+        if (ch == ' ' || ch == ',' || ch == '|') return false;
+    }
+    return true;
+}
+
+// 合法密码：不为空且长度小于64
+bool validPassword(const std::string& password) {
+    return !password.empty() && password.size() <= 64;
+}
+
+// 注册：成功返回空字符串，失败返回string错误码
+std::string registerUser(const std::string& name, const std::string& password) {
+    if (!validUsername(name)) return "BAD_USERNAME";
+    if (!validPassword(password)) return "BAD_PASSWORD";
+
+    std::lock_guard<std::mutex> lk(g_auth_mu);
+    if (g_users.count(name) > 0) return "NAME_TAKEN"; //查重和插入在同一把锁里
+
+    //成功注册流程，创建一个user结构体
+    User u;
+    u.salt = randomHex(8); //随机生成 8 字节盐
+    u.hash = hashPassword(u.salt, password); //哈希加盐密码
+    g_users[name] = u;
+    return "";
+}
+
+// 登录：成功生成 token 并写入会话表
+bool loginUser(const std::string& name, const std::string& password, std::string& token) {
+    std::lock_guard<std::mutex> lk(g_auth_mu);
+    auto it = g_users.find(name);
+    if (it == g_users.end()) return false; //找不到用户名，未注册
+    if (hashPassword(it->second.salt, password) != it->second.hash) return false; //哈希不一致
+
+    token = randomHex(16); //随机生成 16 字节token（16string，32个16进制字符）
+    g_sessions[token] = name;
+    return true;
+}
+
+// 登出：只删这一个 token，不影响同一用户其它会话
+void logoutUser(const std::string& token) {
+    std::lock_guard<std::mutex> lk(g_auth_mu);
+    g_sessions.erase(token);
+}
+
+//输入token（16string），输出用户名；无效 token 返回空串
+std::string userByToken(const std::string& token) {
+    if (token.empty()) return "";
+    std::lock_guard<std::mutex> lk(g_auth_mu);
+    auto it = g_sessions.find(token);
+    return it == g_sessions.end() ? "" : it->second;
+}
+
+// 从http请求头中Authorization: Bearer xxx 里取 token
+std::string bearerToken(const Request& req) {
+    auto it = req.headers.find("authorization");
+    if (it == req.headers.end()) return "";
+    const std::string& value = it->second;
+    if (value.find("Bearer ") != 0) return ""; //格式不对就当没带
+    return trim(value.substr(7));
+}
+
+
+// 解析注册/登录的请求体 POST JSON，取username和password。0 成功；1 不是合法 JSON；2 缺少字符串字段
+int parseCredentials(const Request& req, std::string& name, std::string& password) {
+    nlohmann::json in;
+    try {
+        in = nlohmann::json::parse(req.body); //parse 收到的string->json对象，存入in
+    } catch (const std::exception&) {
+        return 1;
+    }
+    if (!in.is_object()) return 2; //is_object，判断这个json是不是大括号包起来的键值对对象
+    if (!in.contains("username") || !in.contains("password")) return 2;
+    if (!in["username"].is_string() || !in["password"].is_string()) return 2;
+    name = in["username"].get<std::string>();
+    password = in["password"].get<std::string>();
+    return 0;
+}
+
+//处理注册
+// POST /api/register {username,password}
+void handleRegister(int fd, const Request& req) {
+    std::string name, password;
+    int r = parseCredentials(req, name, password); //解析json取username和password
+    if (r == 1) {
+        sendJson(fd, 400, "Bad Request", errorBody("BAD_JSON", "请求体不是合法 JSON"));
+        return;
+    }
+    if (r == 2) {
+        sendJson(fd, 400, "Bad Request", errorBody("BAD_REQUEST", "需要 username 和 password 字符串"));
+        return;
+    }
+
+    //进行注册操作，如果有错误下面if，如果没有就会直接创建好name-user对
+    std::string err = registerUser(name, password);
+    if (err == "NAME_TAKEN") {
+        sendJson(fd, 409, "Conflict", errorBody("NAME_TAKEN", "用户名已被占用"));
+        return;
+    }
+    if (err == "BAD_USERNAME") {
+        sendJson(fd, 400, "Bad Request", errorBody("BAD_USERNAME", "用户名需 1~16 字节，不含空格、逗号、竖线和控制字符"));
+        return;
+    }
+    if (err == "BAD_PASSWORD") {
+        sendJson(fd, 400, "Bad Request", errorBody("BAD_PASSWORD", "密码需 1~64 字节"));
+        return;
+    }
+
+    logMsg("注册新用户 " + name);
+    sendJson(fd, 200, "OK", {{"ok", true}, {"username", name}});
+}
+
+//处理登录
+// POST /api/login {username,password}
+void handleLoginApi(int fd, const Request& req) {
+    std::string name, password;
+    int r = parseCredentials(req, name, password);
+    if (r == 1) {
+        sendJson(fd, 400, "Bad Request", errorBody("BAD_JSON", "请求体不是合法 JSON"));
+        return;
+    }
+    if (r == 2) {
+        sendJson(fd, 400, "Bad Request", errorBody("BAD_REQUEST", "需要 username 和 password 字符串"));
+        return;
+    }
+
+    std::string token;
+    if (!loginUser(name, password, token)) { //用户不存在和密码错误；另外若成功，他会把随机生成的token填到token里
+        sendJson(fd, 401, "Unauthorized", errorBody("INVALID_LOGIN", "用户名或密码错误"));
+        return;
+    }
+
+    logMsg("用户登录 " + name);
+    sendJson(fd, 200, "OK", {{"ok", true}, {"token", token}, {"username", name}});
+}
+
+//处理登出
+// POST /api/logout（需要 Authorization）
+void handleLogoutApi(int fd, const Request& req) {
+    std::string token = bearerToken(req); //bearerToken：从http请求头中Authorization: Bearer xxx 里取 token
+    if (userByToken(token).empty()) { //token查session表，查到name。
+        sendJson(fd, 401, "Unauthorized", errorBody("NEED_LOGIN", "请先登录"));
+        return;
+    }
+    logoutUser(token);
+    sendJson(fd, 200, "OK", {{"ok", true}});
+}
+
+//处理个人信息查询
+// GET /api/me（需要 Authorization）
+void handleMe(int fd, const Request& req) {
+    std::string name = userByToken(bearerToken(req));
+    if (name.empty()) {
+        sendJson(fd, 401, "Unauthorized", errorBody("NEED_LOGIN", "请先登录"));
+        return;
+    }
+    sendJson(fd, 200, "OK", {{"username", name}});
+}
+
 // /api 路由。路径已经去掉查询串，req.method 区分 GET/POST
 void handleApi(int fd, const Request& req) {
     if (req.path == "/api/ping") { //探活请求：ping=看看服务器还活着没有。前端 JS 隔一会发一次 GET 请求，确认服务没有挂掉。
@@ -247,6 +474,47 @@ void handleApi(int fd, const Request& req) {
         return;
     }
 
+    //注册 / 登录 / 登出 / 我是谁
+    if (req.path == "/api/register") {
+        if (req.method != "POST") {
+            sendJson(fd, 405, "Method Not Allowed",
+                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 POST"), "Allow: POST\r\n");
+            return;
+        }
+        handleRegister(fd, req);
+        return;
+    }
+
+    if (req.path == "/api/login") {
+        if (req.method != "POST") {
+            sendJson(fd, 405, "Method Not Allowed",
+                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 POST"), "Allow: POST\r\n");
+            return;
+        }
+        handleLoginApi(fd, req);
+        return;
+    }
+
+    if (req.path == "/api/logout") {
+        if (req.method != "POST") {
+            sendJson(fd, 405, "Method Not Allowed",
+                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 POST"), "Allow: POST\r\n");
+            return;
+        }
+        handleLogoutApi(fd, req);
+        return;
+    }
+
+    if (req.path == "/api/me") {
+        if (req.method != "GET") {
+            sendJson(fd, 405, "Method Not Allowed",
+                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 GET"), "Allow: GET\r\n");
+            return;
+        }
+        handleMe(fd, req);
+        return;
+    }
+
     sendJson(fd, 404, "Not Found", errorBody("NOT_FOUND", "接口不存在"));
 }
 
@@ -266,25 +534,20 @@ void handleConnection(int fd, const std::string& webRoot) { //webroot 静态文�
     //查询串先截掉，路由和静态文件都只用干净路径
     std::size_t q = req.path.find('?');
     if (q != std::string::npos) req.path = req.path.substr(0, q);
-    
+
     const bool isApi = req.path.find("/api/") == 0; //是否api接头
 
-    //POST 的 body 在这里读完；GET 没有 Content-Length 时就是空
+    //POST 的 body 在这里读完；顺带把头部分条收集进 req.headers（map）（Authorization 就在这里）
     int bodyStatus = readRequestBody(fd, head, req); //返回0成功
     if (bodyStatus != 0) {
         if (isApi) { //接口请求统一回 JSON 错误，因为浏览器发了api过来就会用解析json的工具在那里等着，所以要发json回去
-            if (bodyStatus == 411) {
-                sendJson(fd, 411, "Length Required", errorBody("LENGTH_REQUIRED", "POST 需要 Content-Length"));
-            } else if (bodyStatus == 413) {
+            if (bodyStatus == 413) {
                 sendJson(fd, 413, "Payload Too Large", errorBody("BODY_TOO_LARGE", "请求体超过上限"));
             } else if (bodyStatus == 400) {
                 sendJson(fd, 400, "Bad Request", errorBody("BAD_REQUEST", "Content-Length 不合法"));
             }
         } else { //静态资源请求保持纯文本错误
-            if (bodyStatus == 411) {
-                sendResponse(fd, 411, "Length Required", "text/plain; charset=utf-8",
-                             "411 缺少 Content-Length\n");
-            } else if (bodyStatus == 413) {
+            if (bodyStatus == 413) {
                 sendResponse(fd, 413, "Payload Too Large", "text/plain; charset=utf-8",
                              "413 请求体过大\n");
             } else if (bodyStatus == 400) {
@@ -304,7 +567,7 @@ void handleConnection(int fd, const std::string& webRoot) { //webroot 静态文�
         return;
     }
 
-    //处理请求
+    //处理文件请求
     if (req.method != "GET") { // 静态资源只支持 GET
         sendResponse(fd, 405, "Method Not Allowed", "text/plain; charset=utf-8",
                      "405 静态资源只支持 GET\n", "Allow: GET\r\n");
