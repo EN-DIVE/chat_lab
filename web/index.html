@@ -1,13 +1,11 @@
 <!doctype html>
-<!-- C++ web_server.cpp 返回这个文本给浏览器；浏览器读取这份代码，渲染出一个页面。 -->
-<!-- 标签大多成对：<>开始标签 </> 结束标签 -->
 <html lang="zh-CN"><!-- html网页根标签，语言为中文 -->
-<head><!-- 头部区域：head 里面的东西不会显示在页面可视区域。这里放网页的配置、编码、标题、样式，不给用户直接看。 -->
+<head><!--头部：配置信息，不会显示在-->
     <meta charset="utf-8"><!-- meta元信息标签，设置网页文字编码为 UTF‑8，用来正常显示中文。写中文网页必须要有。 -->
     <meta name="viewport" content="width=device-width, initial-scale=1"><!-- 适配手机浏览器：网页宽度等于手机屏幕宽度。 -->
     <title>chat_lab 第二版</title><!-- 网页标题。显示在浏览器标签页的文字，不是页面正文。 -->
     <style>
-        body {
+        body { /*页面主体区*/
             max-width: 640px;
             margin: 64px auto;
             padding: 0 16px;
@@ -15,26 +13,71 @@
             color: #222;
             line-height: 1.7;
         }
-        h1 { font-size: 24px; }
-        code {
+        h1 { font-size: 24px; }/*一级标签*/
+        code {/*代码区*/
             background: #f3f3f3;
             padding: 2px 6px;
             border-radius: 4px;
         }
-        .box {
+        .box {/*自定义卡片框*/
             border: 1px solid #ddd;
             border-radius: 8px;
             padding: 16px 20px;
             background: #fafafa;
         }
+        /*登录页样式*/
+        label { display: block; margin-top: 12px; font-size: 14px; color: #555; } /*label输入框的文字标签*/
+        input, button { font: inherit; }
+        input { /*input输入框*/
+            width: 100%;
+            box-sizing: border-box;
+            padding: 8px 10px;
+            margin-top: 4px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+        }
+        input:focus { outline: none; border-color: #4a7dff; } /*输入框点击激活*/
+        .row { display: flex; gap: 12px; margin-top: 16px; } /*flex横向布局*/
+        button {/*按钮1 蓝底白字*/
+            padding: 8px 18px;
+            border: 1px solid #4a7dff;
+            border-radius: 6px;
+            background: #4a7dff;
+            color: #fff;
+            cursor: pointer;
+        } 
+        button.secondary { background: #fff; color: #4a7dff; }/*按钮2 白底蓝字*/
+        button:disabled { opacity: .6; cursor: default; }/*按钮禁用*/
+        .msg { min-height: 1.4em; margin: 0; font-size: 14px; color: #c0392b; }
+        .msg.ok { color: #1e8e3e; }
+        .hint { font-size: 13px; color: #888; margin-top: 14px; }
+        [hidden] { display: none !important; } /* hidden 属性默认是 display:none，这里兜底防止被别的 display 覆盖 */
     </style>
 </head>
 <body><!-- 页面的内容全部写在这里 -->
-    <h1>chat_lab 第二版</h1><!-- 一级大标题 -->
-    <div class="box"><!-- div通用容器块，类型是box -->
-        <p>这个页面是 v2_HTTP 服务端返回的静态文件 /index.html。</p><!-- p paragraph，表示分段 -->
-        <p>第一步只验证：请求行解析、<code>Content-Length</code>、静态文件与 MIME 类型。</p><!-- code 标签，里面的文字会变成灰色背景，像代码一样。 -->
-        <p>下一步：<code>/api/ping</code>、注册登录、在线列表、群聊与私聊。</p>
+    <h1>chat_lab</h1><!-- 一级大标题 -->
+
+    <div class="box" id="auth-box"><!-- div通用容器块，类型是box，js通过id查找卡片 -->
+        <p class="msg" id="msg"></p><!-- 提示/错误区：js会在这里写入错误原因；<p>段落标签 -->
+        <form id="auth-form" autocomplete="on"><!--form表单容器-->
+            <label for="username">用户名</label> <!--for="username"绑定下面 id=username 的输入框：点这个文字，光标自动跳到输入框。label文字是：用户名-->
+            <input id="username" name="username" maxlength="16" required autocomplete="username"> <!--required 这个框不能为空，必须填-->
+            <label for="password">密码</label>
+            <input id="password" name="password" type="password" maxlength="64" required autocomplete="current-password">
+            <div class="row"> <!--开始flex横向布局-->
+                <button type="submit" id="btn-login">登录</button> <!--submit 提交按钮，会触发表单提交事件，被js捕获这个事件-->
+                <button type="button" id="btn-register" class="secondary">注册</button> <!--普通按钮类型，通过id绑定js事件-->
+            </div>
+        </form>
+        <p class="hint">用户名 1–16 字节；密码 1–64 字节。首次使用请先注册。</p>
     </div>
+
+    <div class="box" id="me-box" hidden><!-- 登录成功后显示；默认hidden，登录成功之后js去掉hidden-->
+        <p>已登录：<strong id="me-name"></strong></p> <!--strong加粗-->
+        <p class="hint">在线列表、群聊、私聊在下一步加入。</p>
+        <button type="button" id="btn-logout" class="secondary">退出登录</button>
+    </div>
+
+    <script src="app.js" defer></script><!-- defer：等整个 HTML 全部解析完毕、所有 DOM 元素都创建好之后，才运行这个 js 文件**。-->
 </body>
 </html>
