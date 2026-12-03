@@ -1,9 +1,10 @@
-// app.js —— 登录页 + 在线列表
+// app.js —— 登录页 + 在线列表 + 群聊
 //
 // 1. 注册/登录调 /api/register、/api/login，token 存 localStorage；
 // 2. 刷新页面时带 token 调 /api/me 恢复登录状态；
 // 3. 服务端返回的文字统一用 textContent 写入。
 // 4. 登录后每 2 秒拉一次 /api/users，渲染在线用户；登出/401 时停止。
+// 5. 第六步：登录后每 1 秒拉一次 /api/messages?after=，增量渲染群聊。
 
 const TOKEN_KEY = "chat_lab_token"; // chat_lab_token--key，服务端给的token--value，这个直接存到localStorage里，这里取TOKEN_KEY作为chat_lab_token的别名
 
@@ -11,6 +12,11 @@ const TOKEN_KEY = "chat_lab_token"; // chat_lab_token--key，服务端给的toke
 let myName = "";          // 当前登录的用户名，用来在列表里标“我”
 let usersTimer = null;    // 定时器编号，setInterval 的句柄，登出时要 clear
 let usersBusy = false;    // 上一轮请求还没回来时，跳过这一轮/api/users请求，避免请求堆积
+
+// 群聊轮询状态
+let msgAfter = 0;          // 已经拿到的最大消息id，下次只要大于after的server中g_message id编号
+let msgTimer = null;       // 群聊轮询定时器编号
+let msgBusy = false;       // 上一轮消息请求还没回来时跳过新一轮请求
 
 const $ = (id) => document.getElementById(id);// 自定义查找函数，$("auth-box") = 去找页面上id="auth-box"的元素
 
@@ -81,22 +87,27 @@ function showLoggedIn(name) {
     myName = name; //记住自己是谁，列表里好标“我”
     $("me-name").textContent = name;//有一个me-name的文段要填
     $("auth-box").hidden = true;
-    $("me-box").hidden = false;
+    $("me-box").hidden = false;    //显示我是谁 已登录：xx
     $("users-box").hidden = false; //显示在线列表
-    startUsersPolling();           //开始每 2 秒刷新
+    $("chat-box").hidden = false;  //显示群聊
+    startUsersPolling();           //开始每2秒刷新在线列表
+    startChatPolling();            //开始每1秒拉消息
 }
 
 ////切换页面：未登录or登出，隐藏me-box，展示auth-box
 function showLoggedOut() {
     myName = ""; //清掉“我”
-    stopUsersPolling(); //停止轮询并清空列表
+    stopUsersPolling(); //停止在线列表轮询并清空列表
+    stopChatPolling();  //停止消息轮询并清空消息
     $("users-box").hidden = true;
+    $("chat-box").hidden = true;
     $("me-box").hidden = true;
     $("auth-box").hidden = false;
     $("password").value = "";//清空密码框
 }
 
-// 在线列表
+// ===== 在线列表 =====
+
 // render渲染，把服务端返回的用户名数组画到 <ul> 里
 function renderUsers(users) {
     const list = $("user-list");
@@ -113,7 +124,7 @@ function renderUsers(users) {
     $("users-count").textContent = "（" + users.length + " 人）";
 }
 
-// 拉一次在线列表
+// 更新在线列表
 async function refreshUsers() {
     if (usersBusy) return; //上一轮还没回来（网络慢），跳过
     usersBusy = true; //请求开始，打开繁忙标记
@@ -130,14 +141,14 @@ async function refreshUsers() {
     renderUsers(r.data.users);//把user渲染到页面
 }
 
-// 开启轮询
+// 开启在线列表轮询
 function startUsersPolling() {
     stopUsersPolling(); //先关掉旧定时器，防止重复开定时器
     refreshUsers();     //先立刻拉一次，不用等 2 秒
     usersTimer = setInterval(refreshUsers, 2000);//setInterval定时器（函数，毫秒）
 }
 
-// 停止轮询并清空列表
+// 停止在线列表轮询并清空列表
 function stopUsersPolling() {
     if (usersTimer !== null) {
         clearInterval(usersTimer);//setInterval的配套关闭函数，传入之前拿到的 timer 编号，循环就停了
@@ -145,6 +156,104 @@ function stopUsersPolling() {
     }
     $("user-list").textContent = "";
     $("users-count").textContent = "";
+}
+
+// ===== 群聊 =====
+
+// 秒级时间戳 HH:MM:SS
+function formatTime(ts) {
+    if (!ts) return "";
+    return new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour12: false });//24h制
+}
+
+// 把一条消息追加到列表底部
+function appendMessage(m) {
+    const box = $("msg-list");
+
+    const div = document.createElement("div");
+    div.className = "m" + (m.from === myName ? " mine" : ""); //自己的消息额外加mine类
+
+    const who = document.createElement("span");//新建一个span对象，who指向它
+    who.className = "who";//classname属性，相当于<span class="who"></span>，这样CSS.who就可以选中它
+    who.textContent = m.from + ":";
+
+    const time = document.createElement("span");
+    time.className = "time";
+    time.textContent = formatTime(m.ts);
+
+    const text = document.createElement("span");
+    text.className = "text";
+    text.textContent = m.text; 
+
+    div.appendChild(who);
+    div.appendChild(time);
+    div.appendChild(document.createElement("br"));
+    div.appendChild(text);//发送者、时间、换行、文本放到div
+    box.appendChild(div);//div加到box里
+    box.scrollTop = box.scrollHeight; //新消息出现时自动滚到底
+}
+
+// 更新消息，增量拉取：只要 id > msgAfter 的消息
+async function refreshMessages() {
+    if (msgBusy) return; //上一轮还没回来，跳过
+    msgBusy = true;
+    const r = await api("/api/messages?after=" + msgAfter, { auth: true });
+    msgBusy = false;
+
+    if (r.status === 401) {
+        setToken("");
+        showLoggedOut();
+        showMsg("登录已失效，请重新登录");
+        return;
+    }
+    if (!r.ok || !r.data || !Array.isArray(r.data.messages)) return;
+
+    //把消息渲染到页面
+    for (const m of r.data.messages) appendMessage(m); //按顺序追加很多条拉取到的m
+    if (typeof r.data.next === "number") msgAfter = r.data.next; //记下最大 id，在server端已经用next发过来
+}
+
+// 开启群聊轮询
+function startChatPolling() {
+    stopChatPolling();
+    msgAfter = 0;          //重新登录后从头拉
+    refreshMessages();     //先立刻拉一次
+    msgTimer = setInterval(refreshMessages, 1000); //之后每1秒执行一次更新函数
+}
+
+// 停止群聊轮询并清空消息
+function stopChatPolling() {
+    if (msgTimer !== null) {//严格不等于，类型不会自动转换
+        clearInterval(msgTimer);
+        msgTimer = null;
+    }
+    msgAfter = 0;
+    $("msg-list").textContent = "";
+}
+
+// 发送一条群聊消息
+async function doSendMessage() { //async标记这是异步函数，函数内部可以写await
+    const input = $("chat-input");
+    const text = input.value.trim();//text存输入的文字
+    if (!text) return;
+
+    input.disabled = true;//发送期busy，禁用输入框
+    const r = await api("/api/messages", { method: "POST", body: { text }, auth: true });
+    input.disabled = false;
+
+    if (r.status === 401) {
+        setToken("");
+        showLoggedOut();
+        showMsg("登录已失效，请重新登录");
+        return;
+    }
+    if (!r.ok) {
+        showMsg(errText(r));
+        return;
+    }
+    input.value = "";
+    input.focus();//光标切回输入框
+    await refreshMessages(); //马上拉一次，自己发的消息立刻出现，不用轮询1s
 }
 
 // 登录：成功后把 token 存起来
@@ -180,7 +289,7 @@ async function doRegister(name, password) {
 async function doLogout() {
     await api("/api/logout", { method: "POST", auth: true }); //服务端删掉这个token
     setToken("");//传空=登出，浏览器删掉这个token
-    showLoggedOut(); //内部会停掉在线列表轮询
+    showLoggedOut(); //内部会停掉在线列表和群聊轮询
     showMsg("已退出登录", true);
 }
 
@@ -192,7 +301,7 @@ async function restore() {
     }
     const r = await api("/api/me", { auth: true });// auth：true会自动带上token发报文
     if (r.ok && r.data && r.data.username) {//ok正常收到回信，有data且data里有username项
-        showLoggedIn(r.data.username);//保持登陆状态，并开始拉在线列表+轮询
+        showLoggedIn(r.data.username);//保持登陆状态，并开始拉在线列表+群聊
         return;
     }
     setToken("");
@@ -222,5 +331,11 @@ $("btn-register").addEventListener("click", () => {
 });
 
 $("btn-logout").addEventListener("click", doLogout);
+
+// 群聊输入框回车/点发送
+$("chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();//阻止表单默认提交行为
+    doSendMessage();
+});
 
 restore(); // 页面打开先尝试恢复登录态，前面都是定义一些函数脚本，这里才是开始执行的第一句话，先刷新！

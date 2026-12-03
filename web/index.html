@@ -53,10 +53,22 @@
         .hint { font-size: 13px; color: #888; margin-top: 14px; }
         [hidden] { display: none !important; } /* hidden 属性默认是 display:none，这里兜底防止被别的 display 覆盖 */
         
+        /*在线列表*/
         .users { list-style: none; margin: 8px 0 0; padding: 0; } /*去掉小圆点*/
         .users li { padding: 6px 10px; border-bottom: 1px solid #eee; font-size: 15px; }/*list item*/
         .users li:last-child { border-bottom: none; }/*最后一个用户就不要分割线了*/
         .users li.me { color: #1e8e3e; font-weight: 600; } /*把自己标绿*/
+
+        /*群聊*/
+        .messages { max-height: 320px; overflow-y: auto; margin: 8px 0 12px; padding: 8px 10px; background: #fff; border: 1px solid #eee; border-radius: 6px; }/*overflow-y 垂直滚动条*/
+        .messages .m { margin: 4px 0; font-size: 15px; word-break: break-word; }/*单条消息，自动换行*/
+        .messages .m .who { color: #4a7dff; font-weight: 600; }/*发送者名字标蓝*/
+        .messages .m.mine .who { color: #1e8e3e; } /*自己的消息名字标绿*/
+        .messages .m .time { color: #999; font-size: 12px; margin-left: 6px; }
+        .messages .m .text { white-space: pre-wrap; } /*保留用户输入里的换行*/
+        #chat-form { display: flex; gap: 8px; }
+        #chat-input { flex: 1; margin-top: 0; }/*输入框*/
+        #chat-form button { white-space: nowrap; }/*发送按钮*/
     </style>
 </head>
 <body><!-- 页面的内容全部写在这里 -->
@@ -79,13 +91,22 @@
 
     <div class="box" id="me-box" hidden><!-- 登录成功后显示；默认hidden，登录成功之后js去掉hidden-->
         <p>已登录：<strong id="me-name"></strong></p> <!--strong加粗-->
-        <p class="hint">群聊、私聊在下一步加入。</p>
+        <p class="hint">私聊在下一步加入。</p>
         <button type="button" id="btn-logout" class="secondary">退出登录</button>
     </div>
 
     <div class="box" id="users-box" hidden><!-- 在线用户列表；登录后由 app.js 每 2 秒刷新一次 -->
         <p>在线用户 <span class="hint" id="users-count"></span></p><!--span行内小盒子，可以给行内一小段文字单独改样式，div块级大盒子-->
         <ul id="user-list" class="users"></ul><!-- ul 无序列表不编号，li 由 js 创建 -->
+    </div>
+
+    <div class="box" id="chat-box" hidden><!-- 群聊；登录后显示，每1秒拉一次新消息 -->
+        <p>群聊 <span class="hint" id="chat-hint"></span></p>
+        <div class="messages" id="msg-list"></div><!-- 消息列表，js 往里面追加 -->
+        <form id="chat-form"><!-- 回车或点“发送”都走 submit -->
+            <input id="chat-input" maxlength="2000" placeholder="输入消息，回车发送" autocomplete="off"><!--placeholder输入框内的提示文字-->
+            <button type="submit" id="btn-send">发送</button>
+        </form>
     </div>
 
     <script src="app.js" defer></script><!-- defer：等整个 HTML 全部解析完毕、所有 DOM 元素都创建好之后，才运行这个 js 文件**。-->
