@@ -19,7 +19,7 @@
             padding: 2px 6px;
             border-radius: 4px;
         }
-        .box {/*自定义卡片框*/
+        .box {/*自定义卡片框*//*.+名字->选中所有class=名字的的元素*/
             border: 1px solid #ddd;
             border-radius: 8px;
             padding: 16px 20px;
@@ -52,6 +52,11 @@
         .msg.ok { color: #1e8e3e; }
         .hint { font-size: 13px; color: #888; margin-top: 14px; }
         [hidden] { display: none !important; } /* hidden 属性默认是 display:none，这里兜底防止被别的 display 覆盖 */
+        
+        .users { list-style: none; margin: 8px 0 0; padding: 0; } /*去掉小圆点*/
+        .users li { padding: 6px 10px; border-bottom: 1px solid #eee; font-size: 15px; }/*list item*/
+        .users li:last-child { border-bottom: none; }/*最后一个用户就不要分割线了*/
+        .users li.me { color: #1e8e3e; font-weight: 600; } /*把自己标绿*/
     </style>
 </head>
 <body><!-- 页面的内容全部写在这里 -->
@@ -74,8 +79,13 @@
 
     <div class="box" id="me-box" hidden><!-- 登录成功后显示；默认hidden，登录成功之后js去掉hidden-->
         <p>已登录：<strong id="me-name"></strong></p> <!--strong加粗-->
-        <p class="hint">在线列表、群聊、私聊在下一步加入。</p>
+        <p class="hint">群聊、私聊在下一步加入。</p>
         <button type="button" id="btn-logout" class="secondary">退出登录</button>
+    </div>
+
+    <div class="box" id="users-box" hidden><!-- 在线用户列表；登录后由 app.js 每 2 秒刷新一次 -->
+        <p>在线用户 <span class="hint" id="users-count"></span></p><!--span行内小盒子，可以给行内一小段文字单独改样式，div块级大盒子-->
+        <ul id="user-list" class="users"></ul><!-- ul 无序列表不编号，li 由 js 创建 -->
     </div>
 
     <script src="app.js" defer></script><!-- defer：等整个 HTML 全部解析完毕、所有 DOM 元素都创建好之后，才运行这个 js 文件**。-->

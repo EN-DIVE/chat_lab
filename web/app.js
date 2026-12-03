@@ -1,10 +1,16 @@
-// app.js —— 登录页
+// app.js —— 登录页 + 在线列表
 //
 // 1. 注册/登录调 /api/register、/api/login，token 存 localStorage；
 // 2. 刷新页面时带 token 调 /api/me 恢复登录状态；
 // 3. 服务端返回的文字统一用 textContent 写入。
+// 4. 登录后每 2 秒拉一次 /api/users，渲染在线用户；登出/401 时停止。
 
 const TOKEN_KEY = "chat_lab_token"; // chat_lab_token--key，服务端给的token--value，这个直接存到localStorage里，这里取TOKEN_KEY作为chat_lab_token的别名
+
+// 轮询相关状态
+let myName = "";          // 当前登录的用户名，用来在列表里标“我”
+let usersTimer = null;    // 定时器编号，setInterval 的句柄，登出时要 clear
+let usersBusy = false;    // 上一轮请求还没回来时，跳过这一轮/api/users请求，避免请求堆积
 
 const $ = (id) => document.getElementById(id);// 自定义查找函数，$("auth-box") = 去找页面上id="auth-box"的元素
 
@@ -72,16 +78,73 @@ function setBusy(busy) {
 
 //切换页面：登陆成功，展示me-box，隐藏auth-box
 function showLoggedIn(name) {
+    myName = name; //记住自己是谁，列表里好标“我”
     $("me-name").textContent = name;//有一个me-name的文段要填
     $("auth-box").hidden = true;
     $("me-box").hidden = false;
+    $("users-box").hidden = false; //显示在线列表
+    startUsersPolling();           //开始每 2 秒刷新
 }
 
 ////切换页面：未登录or登出，隐藏me-box，展示auth-box
 function showLoggedOut() {
+    myName = ""; //清掉“我”
+    stopUsersPolling(); //停止轮询并清空列表
+    $("users-box").hidden = true;
     $("me-box").hidden = true;
     $("auth-box").hidden = false;
     $("password").value = "";//清空密码框
+}
+
+// 在线列表
+// render渲染，把服务端返回的用户名数组画到 <ul> 里
+function renderUsers(users) {
+    const list = $("user-list");
+    list.textContent = ""; //先清空旧列表，避免重复追加
+    for (const name of users) {
+        const li = document.createElement("li"); //每个用户一个 <li> list item
+        li.textContent = name; 
+        if (name === myName) {
+            li.textContent = name + "（我）";
+            li.className = "me";
+        }
+        list.appendChild(li);//把建好的li塞进<ul id="user-list">里面
+    }
+    $("users-count").textContent = "（" + users.length + " 人）";
+}
+
+// 拉一次在线列表
+async function refreshUsers() {
+    if (usersBusy) return; //上一轮还没回来（网络慢），跳过
+    usersBusy = true; //请求开始，打开繁忙标记
+    const r = await api("/api/users", { auth: true });
+    usersBusy = false;//请求结束，关闭繁忙标记
+
+    if (r.status === 401) { //token 失效：退回登录页，并停掉轮询
+        setToken("");
+        showLoggedOut();
+        showMsg("登录已失效，请重新登录");
+        return;
+    }
+    if (!r.ok || !r.data || !Array.isArray(r.data.users)) return; //有任何问题，这一轮跳过
+    renderUsers(r.data.users);//把user渲染到页面
+}
+
+// 开启轮询
+function startUsersPolling() {
+    stopUsersPolling(); //先关掉旧定时器，防止重复开定时器
+    refreshUsers();     //先立刻拉一次，不用等 2 秒
+    usersTimer = setInterval(refreshUsers, 2000);//setInterval定时器（函数，毫秒）
+}
+
+// 停止轮询并清空列表
+function stopUsersPolling() {
+    if (usersTimer !== null) {
+        clearInterval(usersTimer);//setInterval的配套关闭函数，传入之前拿到的 timer 编号，循环就停了
+        usersTimer = null;
+    }
+    $("user-list").textContent = "";
+    $("users-count").textContent = "";
 }
 
 // 登录：成功后把 token 存起来
@@ -117,7 +180,7 @@ async function doRegister(name, password) {
 async function doLogout() {
     await api("/api/logout", { method: "POST", auth: true }); //服务端删掉这个token
     setToken("");//传空=登出，浏览器删掉这个token
-    showLoggedOut();
+    showLoggedOut(); //内部会停掉在线列表轮询
     showMsg("已退出登录", true);
 }
 
@@ -129,7 +192,7 @@ async function restore() {
     }
     const r = await api("/api/me", { auth: true });// auth：true会自动带上token发报文
     if (r.ok && r.data && r.data.username) {//ok正常收到回信，有data且data里有username项
-        showLoggedIn(r.data.username);//保持登陆状态
+        showLoggedIn(r.data.username);//保持登陆状态，并开始拉在线列表+轮询
         return;
     }
     setToken("");

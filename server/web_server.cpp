@@ -27,6 +27,7 @@
 #include <nlohmann/json.hpp> //JSON 序列化/解析
 #include <mutex>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -445,6 +446,26 @@ void handleMe(int fd, const Request& req) {
     sendJson(fd, 200, "OK", {{"username", name}});
 }
 
+// 在线用户 = session里出现过的用户名；一个用户开多个标签页也只显示一次
+// GET /api/users
+void handleUsers(int fd, const Request& req) {
+    std::string me = userByToken(bearerToken(req)); //从header取得token，再查session表找到用户名string
+    if (me.empty()) { //没带token或token失效
+        sendJson(fd, 401, "Unauthorized", errorBody("NEED_LOGIN", "请先登录"));
+        return;
+    }
+
+    std::set<std::string> names; //set：自动去重，并按字典序排好
+    {
+        std::lock_guard<std::mutex> lk(g_auth_mu); //读session要加锁
+        for (const auto& u : g_sessions) names.insert(u.second); //u.second用户名，同一个用户名可以在好几个浏览器登录，不同token->可能对应很多条session，但是set去重，只会留下一条人名
+    }
+
+    nlohmann::json arr = nlohmann::json::array();//array json数组，新建空数组,用json数组返回给前端
+    for (const auto& n : names) arr.push_back(n);
+    sendJson(fd, 200, "OK", {{"users", arr}});//构建json对象 key-"users" value-arr
+}
+
 // /api 路由。路径已经去掉查询串，req.method 区分 GET/POST
 void handleApi(int fd, const Request& req) {
     if (req.path == "/api/ping") { //探活请求：ping=看看服务器还活着没有。前端 JS 隔一会发一次 GET 请求，确认服务没有挂掉。
@@ -512,6 +533,16 @@ void handleApi(int fd, const Request& req) {
             return;
         }
         handleMe(fd, req);
+        return;
+    }
+
+    if (req.path == "/api/users") { 
+        if (req.method != "GET") {
+            sendJson(fd, 405, "Method Not Allowed",
+                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 GET"), "Allow: GET\r\n");
+            return;
+        }
+        handleUsers(fd, req);
         return;
     }
 
