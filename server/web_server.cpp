@@ -267,6 +267,7 @@ std::map<std::string, std::string> g_sessions; //token -> 用户名
 struct Message {
     std::uint64_t id;   //递增编号，客户端用它做增量拉取；uint64_t 可跨平台无符号int
     std::string from;   //发送者（服务端从 token 推出，不信请求体）
+    std::string to;     //收件人；空串 = 群聊
     std::string text;   //内容
     std::uint64_t ts;   //发送时间（秒级时间戳）
 };
@@ -496,8 +497,8 @@ void handleUsers(int fd, const Request& req) {
     sendJson(fd, 200, "OK", {{"users", arr}});//构建json对象 key-"users" value-arr
 }
 
-//处理群聊
-// POST /api/messages  {"text":"大家好"}，发一条群聊
+//处理发送消息：to为空 群聊，to非空 私聊
+// POST /api/messages  {"text":"大家好"} 或 {"to":"bob","text":"只给你看"}
 void handlePostMessage(int fd, const Request& req) {
     //先鉴权
     std::string me = userByToken(bearerToken(req));//从header解析出token，对照session找到用户名
@@ -530,7 +531,32 @@ void handlePostMessage(int fd, const Request& req) {
         return;
     }
 
-    //把群聊消息放在g_message里储存
+    //可选的收件人 to；不填 / null / 空串 = 群聊
+    std::string to;
+    if (in.contains("to") && !in["to"].is_null()) {
+        if (!in["to"].is_string()) {
+            sendJson(fd, 400, "Bad Request", errorBody("BAD_REQUEST", "to 必须是字符串或不填"));
+            return;
+        }
+        to = in["to"].get<std::string>();//拿到to(key)后面的value
+    }
+    if (!to.empty()) {
+        if (!validUsername(to)) {
+            sendJson(fd, 400, "Bad Request", errorBody("BAD_TARGET", "收件人用户名不合法"));
+            return;
+        }
+        bool exists = false;//是否有这个用户，查找注册表g_users
+        {
+            std::lock_guard<std::mutex> lk(g_auth_mu);
+            exists = g_users.count(to) > 0; //私聊只允许发给已注册用户
+        }
+        if (!exists) {
+            sendJson(fd, 404, "Not Found", errorBody("NO_SUCH_USER", "收件人不存在"));
+            return;
+        }
+    }
+
+    //把消息放在g_message里储存
     std::uint64_t id = 0;
     std::uint64_t ts = 0;
     {
@@ -538,17 +564,19 @@ void handlePostMessage(int fd, const Request& req) {
         id = g_next_msg_id;
         g_next_msg_id++;
         ts = static_cast<std::uint64_t>(std::time(nullptr));
-        g_messages.push_back(Message{id, me, text, ts});//g_messages是Message结构体的双向队列
+        g_messages.push_back(Message{id, me, to, text, ts});//g_messages是Message结构体的双向队列
         if (g_messages.size() > kMaxMessages) 
             g_messages.pop_front(); //超出上限丢最旧的
     }
 
     //告诉发送者已经把消息放在g_message区了
-    logMsg("群聊 " + me + ": " + text);
-    sendJson(fd, 200, "OK", {{"ok", true}, {"id", id}, {"ts", ts}});
+    //to.empty 群聊 ；！私聊
+    if (to.empty()) logMsg("群聊 " + me + ": " + text);
+    else logMsg("私聊 " + me + " -> " + to + ": " + text);
+    sendJson(fd, 200, "OK", {{"ok", true}, {"id", id}, {"ts", ts}, {"to", to}});
 }
 
-// GET /api/messages?after=12，拉after之后的新消息
+// GET /api/messages?after=12，拉after之后的新消息（群聊+与我相关的私聊）
 void handleGetMessages(int fd, const Request& req) {
     //鉴权
     std::string me = userByToken(bearerToken(req));
@@ -557,6 +585,7 @@ void handleGetMessages(int fd, const Request& req) {
         return;
     }
 
+    //拿到after的值
     std::uint64_t after = 0;
     std::string a = queryParam(req.query, "after");//根据key从查询串？后面取参数
     if (!a.empty()) {
@@ -570,13 +599,15 @@ void handleGetMessages(int fd, const Request& req) {
 
     //增量拉取逻辑，只拉取新增的msg
     nlohmann::json arr = nlohmann::json::array();//数组
-    std::uint64_t next = after;
+    std::uint64_t next = after;//after是cli传来的参数
     {
         std::lock_guard<std::mutex> lk(g_msg_mu);//取msg数据
         for (const auto& m : g_messages) {
             if (m.id <= after) continue; //只要增加的msg
-            arr.push_back({{"id", m.id}, {"from", m.from}, {"text", m.text}, {"ts", m.ts}});
-            next = m.id;
+            next = m.id; //即使这条看不见，游标也要前进，避免每轮重复扫描，减小开销
+            //私聊只有sender和receiver能看到；群聊（to为空）所有人可见
+            if (!m.to.empty() && m.from != me && m.to != me) continue;//是to消息，且不是我发也不是我收，就不用管这条消息了
+            arr.push_back({{"id", m.id}, {"from", m.from}, {"to", m.to}, {"text", m.text}, {"ts", m.ts}});
         }
     }
     sendJson(fd, 200, "OK", {{"messages", arr}, {"next", next}});//// 返回messages数组，next=本次最新消息id，前端下一次轮询就带?after=next
@@ -669,7 +700,7 @@ void handleApi(int fd, const Request& req) {
         return;
     }
 
-    //群聊message POST-发信息 GET-请求得到信息
+    //消息 POST-发信息（群聊/私聊） GET-请求得到信息
     if (req.path == "/api/messages") { 
         if (req.method == "POST") {
             handlePostMessage(fd, req);

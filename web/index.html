@@ -3,112 +3,208 @@
 <head><!--头部：配置信息，不会显示在-->
     <meta charset="utf-8"><!-- meta元信息标签，设置网页文字编码为 UTF‑8，用来正常显示中文。写中文网页必须要有。 -->
     <meta name="viewport" content="width=device-width, initial-scale=1"><!-- 适配手机浏览器：网页宽度等于手机屏幕宽度。 -->
-    <title>chat_lab 第二版</title><!-- 网页标题。显示在浏览器标签页的文字，不是页面正文。 -->
+    <title>chat_lab ver.2</title><!-- 网页标题。显示在浏览器标签页的文字 -->
     <style>
-        body { /*页面主体区*/
+        /* :root定义CSS变量，配色集中在这里，想换主题只改这几行 */
+        :root { 
+            --accent: #3b6cf6;/*主色调*/
+            --online: #2e9e5b;
+            --offline: #c8ccd4;
+            --text: #222;
+            --muted: #8a8f99;/*次要文字*/
+            --line: #eef0f3;/*分割线*/
+            --hover: #f7f8fa;/*鼠标悬浮底色*/
+        }
+
+        body { /*页面主体区，最大宽度640px、居中、字体微软雅黑、行高、白底，适合手机聊天界面。*/
             max-width: 640px;
-            margin: 64px auto;
+            margin: 40px auto;
             padding: 0 16px;
             font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-            color: #222;
-            line-height: 1.7;
+            color: var(--text);
+            line-height: 1.6;
+            background: #fff;
         }
-        h1 { font-size: 24px; }/*一级标签*/
-        code {/*代码区*/
-            background: #f3f3f3;
-            padding: 2px 6px;
-            border-radius: 4px;
+        h1 { font-size: 20px; margin: 0; }/*一级标签*/
+
+        /*顶部栏：名字+退出按钮*/
+        .topbar {
+            display: flex; justify-content: space-between; align-items: center;
+            padding-bottom: 12px; border-bottom: 1px solid var(--line);
         }
-        .box {/*自定义卡片框*//*.+名字->选中所有class=名字的的元素*/
-            border: 1px solid #ddd;
-            border-radius: 8px;
-            padding: 16px 20px;
-            background: #fafafa;
+        .who { display: inline-flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+        .link-btn {
+            padding: 0; border: none; background: none;
+            color: var(--accent); font: inherit; font-size: 13px; cursor: pointer;
         }
-        /*登录页样式*/
-        label { display: block; margin-top: 12px; font-size: 14px; color: #555; } /*label输入框的文字标签*/
+        .link-btn:hover { text-decoration: underline; }
+
+        /*登录区*/
+        label { display: block; margin-top: 14px; font-size: 13px; color: #555; } /*label输入框的文字标签*/
         input, button { font: inherit; }
         input { /*input输入框*/
-            width: 100%;
-            box-sizing: border-box;
-            padding: 8px 10px;
-            margin-top: 4px;
-            border: 1px solid #ccc;
-            border-radius: 6px;
+            width: 100%; box-sizing: border-box;
+            padding: 9px 10px; margin-top: 4px;
+            border: 1px solid #dcdfe6; border-radius: 6px;
+            background: #fff;
         }
-        input:focus { outline: none; border-color: #4a7dff; } /*输入框点击激活*/
-        .row { display: flex; gap: 12px; margin-top: 16px; } /*flex横向布局*/
-        button {/*按钮1 蓝底白字*/
-            padding: 8px 18px;
-            border: 1px solid #4a7dff;
-            border-radius: 6px;
-            background: #4a7dff;
-            color: #fff;
-            cursor: pointer;
-        } 
-        button.secondary { background: #fff; color: #4a7dff; }/*按钮2 白底蓝字*/
-        button:disabled { opacity: .6; cursor: default; }/*按钮禁用*/
-        .msg { min-height: 1.4em; margin: 0; font-size: 14px; color: #c0392b; }
-        .msg.ok { color: #1e8e3e; }
-        .hint { font-size: 13px; color: #888; margin-top: 14px; }
-        [hidden] { display: none !important; } /* hidden 属性默认是 display:none，这里兜底防止被别的 display 覆盖 */
-        
-        /*在线列表*/
-        .users { list-style: none; margin: 8px 0 0; padding: 0; } /*去掉小圆点*/
-        .users li { padding: 6px 10px; border-bottom: 1px solid #eee; font-size: 15px; }/*list item*/
-        .users li:last-child { border-bottom: none; }/*最后一个用户就不要分割线了*/
-        .users li.me { color: #1e8e3e; font-weight: 600; } /*把自己标绿*/
+        input:focus { outline: none; border-color: var(--accent); } /*输入框点击激活变蓝*/
+        .row { display: flex; gap: 10px; margin-top: 16px; } /*flex横向布局*/
+        button.primary { /*主按钮：蓝底白字*/
+            padding: 9px 18px; border: none; border-radius: 6px;
+            background: var(--accent); color: #fff; cursor: pointer;
+        }
+        button.ghost { /*次按钮：白底蓝边*/
+            padding: 9px 18px; border: 1px solid var(--accent); border-radius: 6px;
+            background: #fff; color: var(--accent); cursor: pointer;
+        }
+        button:disabled { opacity: .55; cursor: default; }/*按钮禁用*/
 
-        /*群聊*/
-        .messages { max-height: 320px; overflow-y: auto; margin: 8px 0 12px; padding: 8px 10px; background: #fff; border: 1px solid #eee; border-radius: 6px; }/*overflow-y 垂直滚动条*/
-        .messages .m { margin: 4px 0; font-size: 15px; word-break: break-word; }/*单条消息，自动换行*/
-        .messages .m .who { color: #4a7dff; font-weight: 600; }/*发送者名字标蓝*/
-        .messages .m.mine .who { color: #1e8e3e; } /*自己的消息名字标绿*/
-        .messages .m .time { color: #999; font-size: 12px; margin-left: 6px; }
-        .messages .m .text { white-space: pre-wrap; } /*保留用户输入里的换行*/
-        #chat-form { display: flex; gap: 8px; }
-        #chat-input { flex: 1; margin-top: 0; }/*输入框*/
-        #chat-form button { white-space: nowrap; }/*发送按钮*/
+        .msg { min-height: 1.3em; margin: 10px 0 0; font-size: 13px; color: #c0392b; }
+        .msg.ok { color: var(--online); }
+        .hint { font-size: 12px; color: var(--muted); margin-top: 12px; }
+        [hidden] { display: none !important; } /* hidden属性默认是 display:none*/
+
+        /*主页分区：用分隔线分区*/
+        .section { padding: 12px 0; border-bottom: 1px solid var(--line); }
+        .section:last-of-type { border-bottom: none; }
+        .section-title { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+
+        /*列表行：圆点+名字+预览+时间+未读*/
+        .item {
+            display: flex; align-items: center; gap: 8px;
+            padding: 8px; border-radius: 6px; cursor: pointer;
+        }
+        .item:hover { background: var(--hover); }
+        .item-main { flex: 1; min-width: 0; }
+        .item-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+        .name { font-size: 14px; font-weight: 600; color: var(--text); }
+        .time { flex: none; font-size: 11px; color: #b0b4bb; }
+        .preview { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .unread {
+            flex: none; min-width: 18px; padding: 0 5px;
+            border-radius: 9px; background: #e74c3c; color: #fff;
+            font-size: 11px; text-align: center;
+        }
+        .empty { padding: 4px 8px; font-size: 12.5px; color: #b0b4bb; }
+
+        /*在线状态小圆点*/
+        .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--offline); }
+        .dot.online { background: var(--online); }
+        .dot.offline { background: var(--offline); }
+
+        /*在线用户胶囊*/
+        .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        .chip {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 4px 10px; border: none; border-radius: 999px;
+            background: #f2f5ff; color: var(--accent);
+            font-size: 12.5px; cursor: pointer;
+        }
+        .chip:hover { background: #e6ecff; }
+        .chip .dot { width: 6px; height: 6px; }
+        .chip.me { background: #eef9f2; color: var(--online); } /*自己的胶囊换个颜色*/
+
+        /*会话页*/
+        .chat-head {
+            display: flex; align-items: center; gap: 12px;
+            padding: 10px 0; border-bottom: 1px solid var(--line);
+        }
+        .chat-title { flex: 1; font-size: 15px; font-weight: 600; }
+        .chat-status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+
+        /*消息区：保留“名字+时间+换行+正文”*/
+        .messages {
+            height: 50vh; min-height: 220px; overflow-y: auto;
+            padding: 12px 4px;
+        }
+        .messages .m { margin: 8px 0; font-size: 14px; word-break: break-word; }
+        .messages .m .who { color: var(--accent); font-weight: 600; }
+        .messages .m.mine .who { color: var(--online); } /*自己的消息名字标绿*/
+        .messages .m .time { color: #b0b4bb; font-size: 11px; margin-left: 6px; }
+        .messages .m .text { display: block; margin-top: 2px; white-space: pre-wrap; color: #333; } /*保留换行*/
+
+        /*输入区固定在底部*/
+        .composer {
+            display: flex; gap: 8px; padding: 10px 0;
+            border-top: 1px solid var(--line);
+            background: #fff; position: sticky; bottom: 0;
+        }
+        .composer input { flex: 1; margin-top: 0; }
+        .composer button { white-space: nowrap; }
     </style>
 </head>
 <body><!-- 页面的内容全部写在这里 -->
-    <h1>chat_lab</h1><!-- 一级大标题 -->
+    <header class="topbar">
+        <h1>chat_lab</h1><!-- 一级大标题 -->
+        <span class="who" id="who" hidden><span id="me-name"></span><button type="button" class="link-btn" id="btn-logout">退出</button></span>
+    </header>
 
-    <div class="box" id="auth-box"><!-- div通用容器块，类型是box，js通过id查找卡片 -->
-        <p class="msg" id="msg"></p><!-- 提示/错误区：js会在这里写入错误原因；<p>段落标签 -->
+    <p class="msg" id="msg"></p><!-- 全局提示/错误区 -->
+
+    <div id="auth-box"><!-- 未登录时显示 -->
         <form id="auth-form" autocomplete="on"><!--form表单容器-->
-            <label for="username">用户名</label> <!--for="username"绑定下面 id=username 的输入框：点这个文字，光标自动跳到输入框。label文字是：用户名-->
-            <input id="username" name="username" maxlength="16" required autocomplete="username"> <!--required 这个框不能为空，必须填-->
+            <label for="username">用户名</label> <!--for="username"绑定下面 id=username 的输入框-->
+            <input id="username" name="username" maxlength="16" required autocomplete="username"> <!--required 不能为空-->
             <label for="password">密码</label>
             <input id="password" name="password" type="password" maxlength="64" required autocomplete="current-password">
             <div class="row"> <!--开始flex横向布局-->
-                <button type="submit" id="btn-login">登录</button> <!--submit 提交按钮，会触发表单提交事件，被js捕获这个事件-->
-                <button type="button" id="btn-register" class="secondary">注册</button> <!--普通按钮类型，通过id绑定js事件-->
+                <button type="submit" class="primary" id="btn-login">登录</button>
+                <button type="button" class="ghost" id="btn-register">注册</button>
             </div>
         </form>
-        <p class="hint">用户名 1–16 字节；密码 1–64 字节。首次使用请先注册。</p>
+        <p class="hint">注意：用户名 1–16 字节，密码 1–64 字节。首次使用请先注册。</p>
     </div>
 
-    <div class="box" id="me-box" hidden><!-- 登录成功后显示；默认hidden，登录成功之后js去掉hidden-->
-        <p>已登录：<strong id="me-name"></strong></p> <!--strong加粗-->
-        <p class="hint">私聊在下一步加入。</p>
-        <button type="button" id="btn-logout" class="secondary">退出登录</button>
+    <div id="app" hidden><!-- 登录后的区域 -->
+        <div id="home-view"><!-- 主页：群聊+在线用户+私聊 -->
+
+            <!-- 群聊入口 -->
+            <div class="section">
+                <p class="section-title">群聊</p>
+                <div class="item" id="conv-group" role="button" tabindex="0">
+                    <span class="dot online"></span><!-- 群聊固定绿点 -->
+                    <div class="item-main">
+                        <div class="item-top">
+                            <span class="name">群聊（所有人）</span>
+                            <span class="time" id="group-time"></span>
+                        </div>
+                        <div class="preview" id="group-preview">还没有消息，来和大家一起聊天吧！</div>
+                    </div>
+                    <span class="unread" id="group-unread" hidden>0</span>
+                </div>
+            </div>
+
+            <!-- 在线用户 -->
+            <div class="section">
+                <p class="section-title">在线 <span id="online-count"></span></p>
+                <div class="chips" id="online-list"></div><!-- 胶囊由 js 生成 -->
+            </div>
+
+            <!-- 私聊（只放有聊天历史的人） -->
+            <div class="section">
+                <p class="section-title">私聊</p>
+                <div id="conv-list"></div><!-- 会话行由 js 生成 -->
+            </div>
+
+            <p class="hint">点在线用户开始私聊；和你私聊过的人会显示在你的私聊列表里。</p>
+        </div>
+
+        
+        <div id="chat-view" hidden><!-- 会话页：群聊和私聊共用 -->
+            <div class="chat-head">
+                <button type="button" class="link-btn" id="btn-back">← 返回</button>
+                <span class="chat-title" id="chat-title"></span>
+                <span class="chat-status"><span class="dot offline" id="chat-dot"></span><span id="chat-status-text"></span></span>
+            </div>
+            <div class="messages" id="msg-list"></div><!-- 消息列表 -->
+            <form class="composer" id="chat-form"><!-- 回车或点发送 -->
+                <input id="chat-input" maxlength="2000" placeholder="输入消息，回车发送" autocomplete="off">
+                <button type="submit" class="primary" id="btn-send">发送</button>
+            </form>
+        </div>
     </div>
 
-    <div class="box" id="users-box" hidden><!-- 在线用户列表；登录后由 app.js 每 2 秒刷新一次 -->
-        <p>在线用户 <span class="hint" id="users-count"></span></p><!--span行内小盒子，可以给行内一小段文字单独改样式，div块级大盒子-->
-        <ul id="user-list" class="users"></ul><!-- ul 无序列表不编号，li 由 js 创建 -->
-    </div>
-
-    <div class="box" id="chat-box" hidden><!-- 群聊；登录后显示，每1秒拉一次新消息 -->
-        <p>群聊 <span class="hint" id="chat-hint"></span></p>
-        <div class="messages" id="msg-list"></div><!-- 消息列表，js 往里面追加 -->
-        <form id="chat-form"><!-- 回车或点“发送”都走 submit -->
-            <input id="chat-input" maxlength="2000" placeholder="输入消息，回车发送" autocomplete="off"><!--placeholder输入框内的提示文字-->
-            <button type="submit" id="btn-send">发送</button>
-        </form>
-    </div>
-
-    <script src="app.js" defer></script><!-- defer：等整个 HTML 全部解析完毕、所有 DOM 元素都创建好之后，才运行这个 js 文件**。-->
+    <script src="app.js" defer></script><!-- defer：等整个 HTML 全部解析完毕再运行 -->
 </body>
 </html>
