@@ -1,10 +1,10 @@
-// app.js —— 主页 + 群聊 + 私聊
+// app.js —— 主页 + 群聊 + 私聊 + SSE 实时推送
 //
 // 1. 注册/登录调 /api/register、/api/login，token 存 localStorage；
 // 2. 刷新页面时带 token 调 /api/me 恢复登录状态；
 // 3. 服务端返回的文字统一用 textContent 写入。
 // 4. 登录后每 2 秒拉一次 /api/users，在线用户以胶囊展示；登出/401 时停止。
-// 5. 登录后每 1 秒拉一次 /api/messages?after=；消息先存本地，再按会话渲染。
+// 5. 登录后建立 SSE(/api/events)，服务端推送新消息；消息先存本地，再按会话渲染。
 // 6. 主页显示群聊、在线胶囊和私聊列表；点进去是会话页，点返回回主页。
 
 const TOKEN_KEY = "chat_lab_token"; // chat_lab_token--key，服务端给的token--value，这个直接存到localStorage里，这里取TOKEN_KEY作为chat_lab_token的别名
@@ -17,11 +17,10 @@ let usersBusy = false;    // 上一轮请求还没回来时，跳过这一轮/ap
 let onlineUsers = [];     // 数组，存最近一次/api/users后端返回的在线用户名列表。
 let usersLoaded = false;  // 是否已经拿到过在线列表；没拿到前统一按灰点显示
 
-// 消息轮询状态
-let msgAfter = 0;          // 已经拿到的最大消息id，下次只要大于after的server中g_message id编号
-let msgTimer = null;       // 消息轮询定时器编号
-let msgBusy = false;       // 上一轮消息请求还没回来时跳过新一轮请求
-let priming = true;        // 首次拉取：历史消息不算未读
+// 实时消息状态
+let msgAfter = 0;          // 已经拿到的最大消息id
+let msgStream = null;      // 指向一条SSE连接，连接不存在就是null
+let priming = true;        // 历史消息阶段：不算未读（服务端补完历史会发 ready 事件）
 
 const store = new Map();   // map结构，存所有会话。key-会话标识（群聊/对方名字），value-{ messages: [], unread: 0 }`
 let currentKey = null;     // 标记当前正在看哪个会话。null=主页；GROUP_KEY=群聊；其它具体=私聊对象
@@ -396,46 +395,51 @@ function stopUsersPolling() {
     }
 }
 
-// ===== 消息轮询 =====
+// ===== SSE 实时消息 =====
 
-// 更新消息，增量拉取：只要 id > msgAfter 的消息
-async function refreshMessages() {
-    if (msgBusy) return; //上一轮还没回来，跳过
-    msgBusy = true;
-    const r = await api("/api/messages?after=" + msgAfter, { auth: true });
-    msgBusy = false;
+// 建立推送连接：History补完会收到ready事件，之后才是新消息
+function startEventStream() {
+    stopEventStream();//关闭旧的SSE
+    msgAfter = 0;//游标
+    priming = true;//初始阶段，拉取历史记录
 
-    if (r.status === 401) {
-        setToken("");
-        showLoggedOut();
-        showMsg("登录已失效，请重新登录");
-        return;
-    }
-    if (!r.ok || !r.data || !Array.isArray(r.data.messages)) return;
+    const url = "/api/events?after=0&token=" + encodeURIComponent(getToken());
+    const es = new EventSource(url);//创建eventsource对象es
+    msgStream = es;//指向eventsource（这条SSE连接）
 
-    //按顺序存进本地会话，再按需渲染
-    for (const m of r.data.messages) routeMessage(m);
-    if (typeof r.data.next === "number") msgAfter = r.data.next; //记下最大 id，在server端已经用next发过来
+    // 监听事件，服务端补完历史后发event:ready，从这以后的新消息才累计未读
+    es.addEventListener("ready", () => {
+        priming = false;
+        renderHome();
+        updateChatStatus();//顺手刷新一下状态
+    });
 
-    priming = false; //刚刚登录第一轮历史拉完，之后的新消息才算未读
-    renderHome();    //更新预览和未读
-    updateChatStatus();
+    // 收到data后默认调用
+    es.onmessage = (e) => {
+        let m;
+        try { m = JSON.parse(e.data); } catch (err) { return; }
+        if (typeof m.id === "number") msgAfter = m.id;//更新游标
+        routeMessage(m);//消息分桶
+        renderHome();//重新渲染主页
+        updateChatStatus();//顺手刷新一下状态
+    };
+
+    // 发生错误时触发，EventSource会自动重连（带Last-Event-ID）；这里只处理token失效
+    es.onerror = async () => {
+        const r = await api("/api/me", { auth: true });
+        if (r.status === 401) {
+            setToken("");
+            showLoggedOut();
+            showMsg("登录已失效，请重新登录");
+        }
+    };
 }
 
-// 开启消息轮询
-function startChatPolling() {
-    stopChatPolling();
-    msgAfter = 0;          //重新登录后从头拉
-    priming = true;
-    refreshMessages();     //先立刻拉一次
-    msgTimer = setInterval(refreshMessages, 1000); //之后每1秒执行一次更新函数
-}
-
-// 停止消息轮询并清空消息
-function stopChatPolling() {
-    if (msgTimer !== null) {//严格不等于，类型不会自动转换
-        clearInterval(msgTimer);
-        msgTimer = null;
+// 关闭推送连接
+function stopEventStream() {
+    if (msgStream !== null) {//msgStream指向一条SSE连接，如果连接不存在就是null
+        msgStream.close();
+        msgStream = null;
     }
     msgAfter = 0;
     $("msg-list").textContent = "";
@@ -467,7 +471,6 @@ async function doSendMessage() { //async标记这是异步函数，函数内部�
     }
     input.value = "";
     input.focus();//光标切回输入框
-    await refreshMessages(); //马上拉一次，自己发的消息立刻出现，不用轮询1s
 }
 
 // ===== 登录态切换 =====
@@ -506,13 +509,13 @@ function showLoggedIn(name) {
     resetChatState();
     renderHome();
     startUsersPolling(); //开始每2秒刷新在线列表
-    startChatPolling();  //开始每1秒拉消息
+    startEventStream();  //建立 SSE 推送
 }
 
 ////切换页面：未登录or登出，隐藏主页，展示auth-box
 function showLoggedOut() {
     stopUsersPolling(); //停止在线列表轮询
-    stopChatPolling();  //停止消息轮询并清空消息
+    stopEventStream();  //停止消息推送并清空消息
     myName = ""; //清掉“我”
     resetChatState();
     $("who").hidden = true;
@@ -554,7 +557,7 @@ async function doRegister(name, password) {
 async function doLogout() {
     await api("/api/logout", { method: "POST", auth: true }); //服务端删掉这个token
     setToken("");//传空=登出，浏览器删掉这个token
-    showLoggedOut(); //内部会停掉在线列表和消息轮询
+    showLoggedOut(); //内部会停掉在线列表轮询和 SSE
     showMsg("已退出登录", true);
 }
 
@@ -566,7 +569,7 @@ async function restore() {
     }
     const r = await api("/api/me", { auth: true });// auth：true会自动带上token发报文
     if (r.ok && r.data && r.data.username) {//ok正常收到回信，有data且data里有username项
-        showLoggedIn(r.data.username);//保持登陆状态，并开始拉在线列表+消息
+        showLoggedIn(r.data.username);//保持登陆状态，并开始拉在线列表+建立推送
         return;
     }
     setToken("");

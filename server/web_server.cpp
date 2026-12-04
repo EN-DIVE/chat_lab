@@ -1,10 +1,5 @@
-// web_server.cpp —— 第二版第三步：注册、登录与会话
-//
-// 第二步解决了“怎么收发 JSON”；这一步解决“我是谁”：
-//   1. 用户表：只存“随机盐 + SHA-256(盐:密码)”，不存明文；
-//   2. 登录成功发一个随机 token，服务端 sessions 表里记 token -> 用户名；
-//   3. 之后的请求用 Authorization: Bearer <token> 认人，不信任请求体里的名字；
-//   4. 新增 /api/register、/api/login、/api/logout、/api/me。
+// web_server.cpp
+// 第八步：新增 GET /api/events（SSE）把“拉消息”改成“推消息”。
 //
 // 运行：./web_server [端口] [静态目录]     默认 8080 web
 // 约定：从仓库根目录启动，web 目录是相对路径
@@ -16,7 +11,10 @@
 #include <unistd.h>
 
 #include <openssl/sha.h> //SHA-256
+#include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <cstdint> //消息id用uint64_t
 #include <cstring>
@@ -31,8 +29,11 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
+
+// ==================== 常量与日志 ====================
 
 constexpr std::size_t kMaxHead = 16 * 1024;// 请求头上限 16KB，防止有人一直发头不发送`\r\n\r\n`结束头部，把内存撑爆(k-const常量)
 constexpr std::size_t kMaxBody = 64 * 1024; //请求体上限 64KB，超过回 413
@@ -52,6 +53,8 @@ void logMsg(const std::string& msg) { //日志打印函数 带锁
     std::lock_guard<std::mutex> lk(g_log_mu);
     std::cout << "[" << nowStamp() << "] " << msg << "\n" << std::flush;
 }
+
+// ==================== HTTP 报文解析 ====================
 
 //http请求报文，分成不同的部分储存
 struct Request {
@@ -191,24 +194,7 @@ int readRequestBody(int fd, const std::string& head, Request& req) {
     return 0;
 }
 
-// 按扩展名给 Content-Type；浏览器靠它决定按 HTML 解析还是按脚本执行
-// http响应头内的 content-type 就是MIME type。MIMEtype是HTTP传输时告诉对方数据类型的标签
-std::string mimeType(const std::string& path) {
-    std::size_t dot = path.rfind('.');
-    std::string ext = (dot == std::string::npos) ? "" : toLower(path.substr(dot)); //转小写HTML和html都识别
-
-    if (ext == ".html" || ext == ".htm") return "text/html; charset=utf-8";
-    if (ext == ".css") return "text/css; charset=utf-8";
-    if (ext == ".js") return "application/javascript; charset=utf-8";
-    if (ext == ".json") return "application/json; charset=utf-8";
-    if (ext == ".txt") return "text/plain; charset=utf-8";
-    if (ext == ".png") return "image/png";
-    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
-    if (ext == ".gif") return "image/gif";
-    if (ext == ".svg") return "image/svg+xml";
-    if (ext == ".ico") return "image/x-icon";
-    return "application/octet-stream";
-}
+// ==================== 响应与静态文件 ====================
 
 // 封装http响应报文并发送
 // 统一拼响应：状态行 + 头 + 空行 + body
@@ -243,6 +229,25 @@ void sendJson(int fd, int status, const std::string& reason,
                  body.dump(), extraHeaders);//dump ：json 对象 → JSON 字符串
 }
 
+// 按扩展名给 Content-Type；浏览器靠它决定按 HTML 解析还是按脚本执行
+// http响应头内的 content-type 就是MIME type。MIMEtype是HTTP传输时告诉对方数据类型的标签
+std::string mimeType(const std::string& path) {
+    std::size_t dot = path.rfind('.');
+    std::string ext = (dot == std::string::npos) ? "" : toLower(path.substr(dot)); //转小写HTML和html都识别
+
+    if (ext == ".html" || ext == ".htm") return "text/html; charset=utf-8";
+    if (ext == ".css") return "text/css; charset=utf-8";
+    if (ext == ".js") return "application/javascript; charset=utf-8";
+    if (ext == ".json") return "application/json; charset=utf-8";
+    if (ext == ".txt") return "text/plain; charset=utf-8";
+    if (ext == ".png") return "image/png";
+    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".gif") return "image/gif";
+    if (ext == ".svg") return "image/svg+xml";
+    if (ext == ".ico") return "image/x-icon";
+    return "application/octet-stream";
+}
+
 // 从磁盘里把静态文件读进内存，从而发到响应报文里；文件不存在返回 false
 bool readFile(const std::string& path, std::string& out) { //path 磁盘文件路径 out 传出参数
     std::ifstream in(path, std::ios::binary); //二进制模式打开
@@ -251,7 +256,7 @@ bool readFile(const std::string& path, std::string& out) { //path 磁盘文件�
     return true;
 }
 
-// 用户与会话
+// ==================== 用户与会话 ====================
 
 // 用户表只存“盐 + 哈希”，不存明文密码
 struct User {
@@ -262,20 +267,6 @@ struct User {
 std::mutex g_auth_mu; //全局登录锁，保护 g_users 和 g_sessions（两把表共用一把锁，临界区都很短）
 std::map<std::string, User> g_users;        //用户名 -> 盐+哈希密码
 std::map<std::string, std::string> g_sessions; //token -> 用户名
-
-//消息结构体：一条消息的完整记录（内存环形缓冲）
-struct Message {
-    std::uint64_t id;   //递增编号，客户端用它做增量拉取；uint64_t 可跨平台无符号int
-    std::string from;   //发送者（服务端从 token 推出，不信请求体）
-    std::string to;     //收件人；空串 = 群聊
-    std::string text;   //内容
-    std::uint64_t ts;   //发送时间（秒级时间戳）
-};
-
-constexpr std::size_t kMaxMessages = 200; //只保留最近 200 条
-std::mutex g_msg_mu;                      //全局信息锁，保护 g_messages 和 g_next_msg_id
-std::deque<Message> g_messages;           //deque：双向，不用vector是因为vector删除第一位后面所有都要往前移开销大
-std::uint64_t g_next_msg_id = 1;          //下一条消息的编号
 
 //in 二进制字节-> out 十六进制字符串string。SHA256算出来是二进制，不方便存、不方便传输，转成 hex。
 std::string toHex(const unsigned char* data, std::size_t len) {
@@ -371,6 +362,40 @@ std::string userByToken(const std::string& token) {
     return it == g_sessions.end() ? "" : it->second;
 }
 
+// ==================== 消息存储 ====================
+
+//消息结构体：一条消息的完整记录（内存环形缓冲）
+struct Message {
+    std::uint64_t id;   //递增编号，客户端用它做增量拉取；uint64_t 可跨平台无符号int
+    std::string from;   //发送者（服务端从 token 推出，不信请求体）
+    std::string to;     //收件人；空串 = 群聊
+    std::string text;   //内容
+    std::uint64_t ts;   //发送时间（秒级时间戳）
+};
+
+constexpr std::size_t kMaxMessages = 200; //只保留最近 200 条
+std::mutex g_msg_mu;                      //全局信息锁，保护 g_messages 和 g_next_msg_id
+std::condition_variable g_msg_cv;         //条件变量 新消息到来时叫醒所有SSE线程。没有唤醒就睡眠态，释放锁
+std::deque<Message> g_messages;           //deque：双向，不用vector是因为vector删除第一位后面所有都要往前移开销大
+std::uint64_t g_next_msg_id = 1;          //下一条消息的编号
+
+//这条消息对我可见吗（群聊所有人；私聊只有发送者/接收者）
+bool visibleTo(const Message& m, const std::string& me) {
+    return m.to.empty() || m.from == me || m.to == me;//true可见 false不可见
+}
+
+//前提：调用这个函数必须持有g_msg_mu；把id>last（游标）且可见的消息拷进batch（输出容器，要返回给前端的消息），并推进last
+void collectMessages(std::uint64_t& last, const std::string& me, std::vector<Message>& batch) {
+    for (const auto& m : g_messages) {
+        if (m.id <= last) continue;
+        last = m.id; //不可见的消息也推进游标
+        if (!visibleTo(m, me)) continue;
+        batch.push_back(m);
+    }
+}
+
+// ==================== 鉴权与请求辅助 ====================
+
 // 从http请求头中Authorization: Bearer xxx 里取 token
 std::string bearerToken(const Request& req) {
     auto it = req.headers.find("authorization");
@@ -378,6 +403,13 @@ std::string bearerToken(const Request& req) {
     const std::string& value = it->second;
     if (value.find("Bearer ") != 0) return ""; //格式不对就当没带
     return trim(value.substr(7));
+}
+
+//在请求报文里找token
+std::string tokenFromRequest(const Request& req) {
+    std::string token = bearerToken(req);//常规请求，放在header authorization
+    if (!token.empty()) return token;
+    return queryParam(req.query, "token");//SSE eventSource不能自定义头部，所以只能放在URL查询串query里传过来
 }
 
 
@@ -396,6 +428,8 @@ int parseCredentials(const Request& req, std::string& name, std::string& passwor
     password = in["password"].get<std::string>();
     return 0;
 }
+
+// ==================== 业务接口 ====================
 
 //处理注册
 // POST /api/register {username,password}
@@ -569,6 +603,8 @@ void handlePostMessage(int fd, const Request& req) {
             g_messages.pop_front(); //超出上限丢最旧的
     }
 
+    g_msg_cv.notify_all(); //叫醒所有SSE线程，让它们把新消息推出去
+
     //告诉发送者已经把消息放在g_message区了
     //to.empty 群聊 ；！私聊
     if (to.empty()) logMsg("群聊 " + me + ": " + text);
@@ -577,6 +613,7 @@ void handlePostMessage(int fd, const Request& req) {
 }
 
 // GET /api/messages?after=12，拉after之后的新消息（群聊+与我相关的私聊）
+// 说明：网页已改用 SSE；这个接口几乎不用。
 void handleGetMessages(int fd, const Request& req) {
     //鉴权
     std::string me = userByToken(bearerToken(req));
@@ -613,37 +650,102 @@ void handleGetMessages(int fd, const Request& req) {
     sendJson(fd, 200, "OK", {{"messages", arr}, {"next", next}});//// 返回messages数组，next=本次最新消息id，前端下一次轮询就带?after=next
 }
 
+// ==================== SSE 推送 ====================
+
+// 发送SSE响应头。注意不能加 Content-Length，响应靠连接一直开着表示“还没结束”
+bool sendSseHeaders(int fd) {
+    const std::string head =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream; charset=utf-8\r\n"
+        "Cache-Control: no-cache\r\n"
+        "Connection: keep-alive\r\n"
+        "X-Accel-Buffering: no\r\n"
+        "\r\n";
+    return chat::sendAll(fd, head);
+}
+
+//把一条Message包装成SSE协议格式，发给浏览器，用来实时推送消息。
+bool sendSseEvent(int fd, const Message& m) {
+    nlohmann::json j = {{"id", m.id}, {"from", m.from}, {"to", m.to},
+                        {"text", m.text}, {"ts", m.ts}};//message结构体转换为json对象
+    std::string ev = "id: " + std::to_string(m.id) + "\n";//id: xxx代表这条事件的事件ID。断了重连浏览器通过Last-Event-ID会让server从这个ID之后发
+    ev += "data: " + j.dump() + "\n\n";
+    return chat::sendAll(fd, ev);
+}
+
+// GET /api/events?token=...&after=12
+void handleEvents(int fd, const Request& req) {
+    //鉴权
+    std::string token = tokenFromRequest(req); //EventSource不能带Authorization头
+    std::string me = userByToken(token);
+    if (me.empty()) {
+        sendJson(fd, 401, "Unauthorized", errorBody("NEED_LOGIN", "请先登录"));
+        return;
+    }
+
+    //起点：查询串的after（写死=0），或浏览器重连时自动带的Last-Event-ID（取较大值）
+    std::uint64_t last = 0;
+    std::string a = queryParam(req.query, "after");//after在路径查询串里
+    if (!a.empty()) {
+        try { last = std::stoull(a); } catch (...) { last = 0; }
+    }
+    auto it = req.headers.find("last-event-id");
+    if (it != req.headers.end()) {
+        try { last = std::max(last, static_cast<std::uint64_t>(std::stoull(it->second))); } catch (...) {}
+    }
+
+    //返回SSE响应报文头部
+    if (!sendSseHeaders(fd)) return;
+    logMsg("SSE 连接: " + me);
+
+    //先把断点之后的历史补完
+    std::vector<Message> batch;//batch（一批；批量处理）。要发给前端的所有message
+    {
+        std::lock_guard<std::mutex> lk(g_msg_mu);
+        collectMessages(last, me, batch);//只把群聊和我相关私聊copy到batch
+    }
+    for (const auto& m : batch) {
+        if (!sendSseEvent(fd, m)) { logMsg("SSE 断开: " + me); return; }//send消息
+    }
+    //历史补完标记：前端收到后开始把新消息算未读
+    if (!chat::sendAll(fd, "event: ready\ndata: ok\n\n")) {
+        logMsg("SSE 断开: " + me);
+        return;
+    }
+
+    //之后有新消息就推，15秒没消息就发心跳
+    while (true) {
+        batch.clear();//先清空待发送区
+        {
+            std::unique_lock<std::mutex> lk(g_msg_mu);
+            collectMessages(last, me, batch);//捞捞消息进batch+更新last
+            if (batch.empty()) {
+                g_msg_cv.wait_for(lk, std::chrono::seconds(15));//让cv等15秒，有消息唤醒or到15s就退出
+            }
+        }
+
+        if (batch.empty()) {//说明是超时退出；如果来的是消息唤醒它会进入下一循环copy进batch
+            if (userByToken(token).empty()) { //登出后让推送自己结束
+                logMsg("SSE 登出断开: " + me);
+                return;
+            }
+            if (!chat::sendAll(fd, ": ping\n\n")) {//：ping 注释ping，用于保活
+                logMsg("SSE 断开: " + me);
+                return;
+            }
+            continue;
+        }
+
+        for (const auto& m : batch) {
+            if (!sendSseEvent(fd, m)) { logMsg("SSE 断开: " + me); return; }//发消息
+        }
+    }
+}
+
+// ==================== 路由 ====================
+
 // /api 路由。路径已经去掉查询串，req.method 区分 GET/POST
 void handleApi(int fd, const Request& req) {
-    //探活请求：ping=看看服务器还活着没有。前端 JS 隔一会发一次 GET 请求，确认服务没有挂掉。
-    if (req.path == "/api/ping") { 
-        if (req.method != "GET") {
-            sendJson(fd, 405, "Method Not Allowed",
-                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 GET"), "Allow: GET\r\n");
-            return;
-        }
-        sendJson(fd, 200, "OK", {{"ok", true}});
-        return;
-    }
-
-    //回显：验证 body 读取和 JSON 解析
-    if (req.path == "/api/echo") { 
-        if (req.method != "POST") {
-            sendJson(fd, 405, "Method Not Allowed",
-                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 POST"), "Allow: POST\r\n");
-            return;
-        }
-        nlohmann::json in;
-        try {
-            in = nlohmann::json::parse(req.body); //parse 反序列化/解析 字符串->json对象（类似map这种的键值对树）；body本身是string
-        } catch (const std::exception&) {
-            sendJson(fd, 400, "Bad Request", errorBody("BAD_JSON", "请求体不是合法 JSON"));
-            return;
-        }
-        sendJson(fd, 200, "OK", {{"ok", true}, {"bytes", req.body.size()}, {"echo", in}});
-        return;
-    }
-
     //功能性操作↓↓
     //注册
     if (req.path == "/api/register") {
@@ -700,7 +802,18 @@ void handleApi(int fd, const Request& req) {
         return;
     }
 
-    //消息 POST-发信息（群聊/私聊） GET-请求得到信息
+    //SSE 实时推送
+    if (req.path == "/api/events") {
+        if (req.method != "GET") {
+            sendJson(fd, 405, "Method Not Allowed",
+                     errorBody("METHOD_NOT_ALLOWED", "该接口只支持 GET"), "Allow: GET\r\n");
+            return;
+        }
+        handleEvents(fd, req); //这里会一直循环，直到客户端断开
+        return;
+    }
+
+    //消息 POST-发信息（群聊/私聊） GET-请求得到信息（保留给测试/兜底）
     if (req.path == "/api/messages") { 
         if (req.method == "POST") {
             handlePostMessage(fd, req);
@@ -717,6 +830,8 @@ void handleApi(int fd, const Request& req) {
 
     sendJson(fd, 404, "Not Found", errorBody("NOT_FOUND", "接口不存在"));
 }
+
+// ==================== 连接生命周期 ====================
 
 // 处理一个连接：读头 -> 解析 -> 读 body -> 路由 -> 回响应 -> 关闭（在调用方关闭）
 void handleConnection(int fd, const std::string& webRoot) { //webroot 静态文件根目录，默认是/web
@@ -806,6 +921,8 @@ void handleConnection(int fd, const std::string& webRoot) { //webroot 静态文�
 }
 
 }  // namespace
+
+// ==================== 入口 ====================
 
 int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN); // 对端断开时 send 会触发 SIGPIPE，默认动作是杀进程
