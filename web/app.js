@@ -1,11 +1,12 @@
-// app.js —— 主页 + 群聊 + 私聊 + SSE 实时推送
+// app.js 12.12最终版
 //
-// 1. 注册/登录调 /api/register、/api/login，token 存 localStorage；
+// 1. 注册/登录调用 /api/register、/api/login，token 存 localStorage；
 // 2. 刷新页面时带 token 调 /api/me 恢复登录状态；
-// 3. 服务端返回的文字统一用 textContent 写入。
-// 4. 登录后每 2 秒拉一次 /api/users，在线用户以胶囊展示；登出/401 时停止。
-// 5. 登录后建立 SSE(/api/events)，服务端推送新消息；消息先存本地，再按会话渲染。
-// 6. 主页显示群聊、在线胶囊和私聊列表；点进去是会话页，点返回回主页。
+// 3. 登录后轮询每2秒拉一次 /api/users，在线用户以胶囊展示；登出/401 时停止。
+// 4. 登录后建立 SSE(/api/events)，服务端推送新消息；消息先存本地，再按会话渲染。
+// 5. 主页显示群聊、在线胶囊和私聊列表；点进去是会话页，点返回回主页。
+
+// ==================== 1. 常量与全局状态 ====================
 
 const TOKEN_KEY = "chat_lab_token"; // chat_lab_token--key，服务端给的token--value，这个直接存到localStorage里，这里取TOKEN_KEY作为chat_lab_token的别名
 const GROUP_KEY = "";              // GROUP_KEY代表群聊会话；私聊会话的key就是对方用户名。
@@ -27,7 +28,7 @@ let currentKey = null;     // 标记当前正在看哪个会话。null=主页；
 
 const $ = (id) => document.getElementById(id);// 自定义查找函数，$("auth-box") = 去找页面上id="auth-box"的元素
 
-//====== 工具函数 ======
+// ==================== 2. 通用工具 ====================
 
 function getToken() { 
     return localStorage.getItem(TOKEN_KEY) || ""; //没有就返回空字符串
@@ -102,6 +103,8 @@ function oneLine(text) {
     return (text || "").replace(/\s+/g, " ");
 }
 
+// ==================== 3. 会话数据 ====================
+
 // 取（或新建）一个会话
 function conv(key) {
     let c = store.get(key);
@@ -157,7 +160,7 @@ function buildMessage(m) {
     return div;
 }
 
-// ===== 主页渲染 =====
+// ==================== 4. 主页渲染 ====================
 
 // 小圆点：在线/离线（没拿到在线列表前一律灰点）
 function dot(online) {
@@ -301,7 +304,7 @@ function buildConvRow(name) {
     return row;
 }
 
-// ===== 聊天会话页 =====
+// ==================== 5. 聊天会话页 ====================
 
 // 会话页顶部状态：群聊显示人数，私聊显示小圆点+在线/离线
 function updateChatStatus() {
@@ -357,7 +360,7 @@ function backHome() {
     renderHome();
 }
 
-// ===== 在线列表轮询 =====
+// ==================== 6. 在线列表轮询 ====================
 
 // 更新在线列表
 async function refreshUsers() {
@@ -395,7 +398,7 @@ function stopUsersPolling() {
     }
 }
 
-// ===== SSE 实时消息 =====
+// ==================== 7. SSE 实时消息 ====================
 
 // 建立推送连接：History补完会收到ready事件，之后才是新消息
 function startEventStream() {
@@ -418,7 +421,11 @@ function startEventStream() {
     es.onmessage = (e) => {
         let m;
         try { m = JSON.parse(e.data); } catch (err) { return; }
-        if (typeof m.id === "number") msgAfter = m.id;//更新游标
+        // 断线重连时服务端可能补发已经处理过的消息，按 id 跳过
+        if (typeof m.id === "number") {
+            if (m.id <= msgAfter) return;
+            msgAfter = m.id;//更新游标
+        }
         routeMessage(m);//消息分桶
         renderHome();//重新渲染主页
         updateChatStatus();//顺手刷新一下状态
@@ -473,7 +480,7 @@ async function doSendMessage() { //async标记这是异步函数，函数内部�
     input.focus();//光标切回输入框
 }
 
-// ===== 登录态切换 =====
+// ==================== 8. 登录态切换 ====================
 
 // 清空所有会话状态（登录/登出时用）
 function resetChatState() {
@@ -576,7 +583,9 @@ async function restore() {
     showLoggedOut();
 }
 
-// 事件绑定：绑定表单提交事件
+// ==================== 9. 事件绑定 ====================
+
+// 绑定表单提交事件
 $("auth-form").addEventListener("submit", (e) => {
     e.preventDefault(); // 阻止表单默认刷新页面
     const name = $("username").value.trim();
@@ -634,5 +643,7 @@ $("chat-form").addEventListener("submit", (e) => {
     e.preventDefault();//阻止表单默认提交行为
     doSendMessage();
 });
+
+// ==================== 10. 启动 ====================
 
 restore(); // 页面打开先尝试恢复登录态，前面都是定义一些函数脚本，这里才是开始执行的第一句话，先刷新！

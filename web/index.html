@@ -1,209 +1,385 @@
 <!doctype html>
 <html lang="zh-CN"><!-- html网页根标签，语言为中文 -->
-<head><!--头部：配置信息，不会显示在-->
-    <meta charset="utf-8"><!-- meta元信息标签，设置网页文字编码为 UTF‑8，用来正常显示中文。写中文网页必须要有。 -->
-    <meta name="viewport" content="width=device-width, initial-scale=1"><!-- 适配手机浏览器：网页宽度等于手机屏幕宽度。 -->
-    <title>chat_lab ver.2</title><!-- 网页标题。显示在浏览器标签页的文字 -->
+<head><!--头部：配置信息，不会显示在页面里-->
+    <meta charset="utf-8"><!-- meta元信息标签，设置网页文字编码为 UTF‑8，用来正常显示中文 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1"><!-- 适配手机浏览器：网页宽度等于屏幕宽度 -->
+    <meta name="color-scheme" content="light">
+    <title>chat_lab 第二版</title><!-- 网页标题：显示在浏览器标签页 -->
     <style>
-        /* :root定义CSS变量，配色集中在这里，想换主题只改这几行 */
-        :root { 
-            --accent: #3b6cf6;/*主色调*/
-            --online: #2e9e5b;
-            --offline: #c8ccd4;
-            --text: #222;
-            --muted: #8a8f99;/*次要文字*/
-            --line: #eef0f3;/*分割线*/
-            --hover: #f7f8fa;/*鼠标悬浮底色*/
+        /* ========== 配色：暖白底 + 蓝色主色 + 语义色 ========== */
+        :root {
+            --ink: #3e3a35;            /* 正文：暖黑 */
+            --muted: #8b847b;          /* 次要文字：暖灰 */
+            --accent: #5b7fa6;         /* 主色：蓝 */
+            --accent-deep: #476a8f;    /* 主色加深 */
+            --accent-soft: #dbe5ef;    /* 主色很浅的底 */
+            --surface: #f0ede7;        /* 拟态表面：米白 */
+            --glass: rgba(255, 255, 255, .64);
+            --glass-border: rgba(255, 255, 255, .82);
+            --line: rgba(120, 110, 95, .14);
+            --shadow-dark: rgba(163, 153, 138, .28);
+            --shadow-light: rgba(255, 255, 255, .95);
+            --online: #3fa46a;         /* 在线：鲜绿 */
+            --offline: #c2bdb5;        /* 离线：暖灰 */
+            --danger: #d4584f;         /* 错误：红 */
+            --unread: #d9534f;         /* 未读角标：红 */
         }
 
-        body { /*页面主体区，最大宽度640px、居中、字体微软雅黑、行高、白底，适合手机聊天界面。*/
-            max-width: 640px;
-            margin: 40px auto;
-            padding: 0 16px;
-            font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-            color: var(--text);
-            line-height: 1.6;
-            background: #fff;
-        }
-        h1 { font-size: 20px; margin: 0; }/*一级标签*/
+        * { box-sizing: border-box; }
+        html, body { min-height: 100%; }
 
-        /*顶部栏：名字+退出按钮*/
+        body { /*页面主体区*/
+            margin: 0;
+            padding: 34px 16px 56px;
+            font: 17px/1.7 system-ui, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+            color: var(--ink);
+            background:
+                radial-gradient(900px 620px at 6% -12%, rgba(240, 234, 224, .95), transparent 62%),
+                radial-gradient(820px 540px at 102% -4%, rgba(246, 242, 235, .95), transparent 58%),
+                radial-gradient(760px 640px at 50% 112%, rgba(236, 231, 222, .9), transparent 62%),
+                linear-gradient(158deg, #faf8f4 0%, #f4f1eb 48%, #f7f4ef 100%);
+            background-attachment: fixed;
+        }
+
+        h1 { /*一级标签*/
+            margin: 0;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: .06em;
+            color: var(--accent-deep);
+            text-shadow: 0 1px 0 rgba(255, 255, 255, .9);
+        }
+
+        /* ========== 顶部栏：玻璃胶囊（改名为 .me-pill，避免和消息里的 .who 冲突） ========== */
         .topbar {
-            display: flex; justify-content: space-between; align-items: center;
-            padding-bottom: 12px; border-bottom: 1px solid var(--line);
+            max-width: 700px;
+            margin: 0 auto;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 14px;
+            padding: 10px 6px 18px;
         }
-        .who { display: inline-flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+        .me-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 14px;
+            padding: 7px 16px;
+            border-radius: 999px;
+            font-size: 14.5px;
+            color: var(--muted);
+            background: var(--glass);
+            border: 1px solid var(--glass-border);
+            -webkit-backdrop-filter: blur(14px) saturate(140%);
+            backdrop-filter: blur(14px) saturate(140%);
+            box-shadow: 6px 6px 16px var(--shadow-dark), -6px -6px 16px var(--shadow-light);
+        }
+
+        /* ========== 主容器：玻璃拟态大卡片 ========== */
+        .shell {
+            max-width: 700px;
+            margin: 0 auto;
+            padding: 24px 22px 22px;
+            border-radius: 28px;
+            background: var(--glass);
+            border: 1px solid var(--glass-border);
+            -webkit-backdrop-filter: blur(22px) saturate(150%);
+            backdrop-filter: blur(22px) saturate(150%);
+            box-shadow:
+                20px 20px 46px var(--shadow-dark),
+                -16px -16px 40px var(--shadow-light);
+        }
+
+        /* ========== 按钮 ========== */
+        button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+        button:disabled { opacity: .55; cursor: default; }
+
+        .btn-primary {
+            padding: 11px 24px;
+            border-radius: 14px;
+            font-size: 16px;
+            font-weight: 600;
+            color: #fff;
+            background: linear-gradient(145deg, #6b90b7, #4c7095);
+            box-shadow: 6px 6px 14px var(--shadow-dark), -5px -5px 12px var(--shadow-light);
+            transition: transform .12s ease, box-shadow .12s ease;
+        }
+        .btn-primary:hover { transform: translateY(-1px); box-shadow: 8px 9px 18px var(--shadow-dark), -6px -6px 14px var(--shadow-light); }
+        .btn-primary:active { transform: translateY(1px); box-shadow: inset 3px 3px 8px rgba(40, 70, 100, .45), inset -2px -2px 6px rgba(255, 255, 255, .25); }
+
+        .btn-ghost {
+            padding: 11px 24px;
+            border-radius: 14px;
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--accent-deep);
+            background: linear-gradient(145deg, #f6f3ee, #e9e5de);
+            box-shadow: 6px 6px 14px var(--shadow-dark), -5px -5px 12px var(--shadow-light);
+            transition: transform .12s ease, box-shadow .12s ease;
+        }
+        .btn-ghost:hover { transform: translateY(-1px); }
+        .btn-ghost:active { box-shadow: inset 3px 3px 8px rgba(150, 140, 125, .35), inset -2px -2px 6px #fff; }
+
         .link-btn {
-            padding: 0; border: none; background: none;
-            color: var(--accent); font: inherit; font-size: 13px; cursor: pointer;
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-size: 14px;
+            color: var(--accent-deep);
+            background: rgba(255, 255, 255, .5);
+            border: 1px solid rgba(255, 255, 255, .7);
+            box-shadow: 4px 4px 10px var(--shadow-dark), -4px -4px 10px var(--shadow-light);
         }
-        .link-btn:hover { text-decoration: underline; }
+        .link-btn:hover { color: var(--accent); }
 
-        /*登录区*/
-        label { display: block; margin-top: 14px; font-size: 13px; color: #555; } /*label输入框的文字标签*/
-        input, button { font: inherit; }
-        input { /*input输入框*/
-            width: 100%; box-sizing: border-box;
-            padding: 9px 10px; margin-top: 4px;
-            border: 1px solid #dcdfe6; border-radius: 6px;
-            background: #fff;
+        /* ========== 登录区 ========== */
+        label { display: block; margin-top: 18px; font-size: 15px; color: #5f594f; font-weight: 600; }
+        input {
+            width: 100%;
+            margin-top: 7px;
+            padding: 13px 16px;
+            border: none;
+            border-radius: 14px;
+            font-size: 16px;
+            color: var(--ink);
+            background: var(--surface);
+            box-shadow:
+                inset 4px 4px 10px rgba(160, 150, 135, .30),
+                inset -4px -4px 10px rgba(255, 255, 255, .95);
+            outline: none;
+            transition: box-shadow .15s ease;
         }
-        input:focus { outline: none; border-color: var(--accent); } /*输入框点击激活变蓝*/
-        .row { display: flex; gap: 10px; margin-top: 16px; } /*flex横向布局*/
-        button.primary { /*主按钮：蓝底白字*/
-            padding: 9px 18px; border: none; border-radius: 6px;
-            background: var(--accent); color: #fff; cursor: pointer;
+        input::placeholder { color: #a79f94; }
+        input:focus {
+            box-shadow:
+                inset 4px 4px 10px rgba(160, 150, 135, .30),
+                inset -4px -4px 10px rgba(255, 255, 255, .95),
+                0 0 0 3px rgba(91, 127, 166, .30);
         }
-        button.ghost { /*次按钮：白底蓝边*/
-            padding: 9px 18px; border: 1px solid var(--accent); border-radius: 6px;
-            background: #fff; color: var(--accent); cursor: pointer;
-        }
-        button:disabled { opacity: .55; cursor: default; }/*按钮禁用*/
 
-        .msg { min-height: 1.3em; margin: 10px 0 0; font-size: 13px; color: #c0392b; }
+        .row { display: flex; gap: 14px; margin-top: 22px; flex-wrap: wrap; }
+
+        .msg { min-height: 1.3em; margin: 12px 0 0; font-size: 15px; color: var(--danger); }
         .msg.ok { color: var(--online); }
-        .hint { font-size: 12px; color: var(--muted); margin-top: 12px; }
-        [hidden] { display: none !important; } /* hidden属性默认是 display:none*/
+        .hint { margin-top: 14px; font-size: 13.5px; color: var(--muted); line-height: 1.65; }
 
-        /*主页分区：用分隔线分区*/
-        .section { padding: 12px 0; border-bottom: 1px solid var(--line); }
+        [hidden] { display: none !important; } /* hidden 属性默认 display:none，这里兜底 */
+
+        /* ========== 主页分区 ========== */
+        .section { padding: 14px 0; border-bottom: 1px solid var(--line); }
         .section:last-of-type { border-bottom: none; }
-        .section-title { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+        .section-title {
+            margin: 0 0 8px;
+            padding-left: 4px;
+            font-size: 13.5px;
+            font-weight: 700;
+            letter-spacing: .08em;
+            color: var(--muted);
+        }
 
-        /*列表行：圆点+名字+预览+时间+未读*/
+        /* 列表行：新拟态软卡片 */
         .item {
-            display: flex; align-items: center; gap: 8px;
-            padding: 8px; border-radius: 6px; cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 13px 14px;
+            border-radius: 18px;
+            cursor: pointer;
+            transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
         }
-        .item:hover { background: var(--hover); }
+        .item:hover, .item:focus-visible {
+            outline: none;
+            background: rgba(255, 255, 255, .58);
+            box-shadow: 7px 7px 18px var(--shadow-dark), -7px -7px 18px var(--shadow-light);
+            transform: translateY(-1px);
+        }
         .item-main { flex: 1; min-width: 0; }
-        .item-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-        .name { font-size: 14px; font-weight: 600; color: var(--text); }
-        .time { flex: none; font-size: 11px; color: #b0b4bb; }
-        .preview { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .unread {
-            flex: none; min-width: 18px; padding: 0 5px;
-            border-radius: 9px; background: #e74c3c; color: #fff;
-            font-size: 11px; text-align: center;
+        .item-top { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+        .name { font-size: 16.5px; font-weight: 700; color: var(--ink); letter-spacing: .01em; }
+        .time { flex: none; font-size: 13px; color: #a39b90; font-variant-numeric: tabular-nums; }
+        .preview {
+            margin-top: 2px;
+            font-size: 14.5px;
+            color: var(--muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
-        .empty { padding: 4px 8px; font-size: 12.5px; color: #b0b4bb; }
+        .unread {
+            flex: none;
+            min-width: 22px;
+            padding: 1px 7px;
+            border-radius: 11px;
+            font-size: 12.5px;
+            font-weight: 700;
+            text-align: center;
+            color: #fff;
+            background: linear-gradient(145deg, #e2695f, #cf4d44);
+            box-shadow: 3px 3px 7px rgba(180, 100, 92, .35), -2px -2px 6px rgba(255, 255, 255, .8);
+        }
+        .empty { padding: 8px 10px; font-size: 14px; color: #a79f94; }
 
-        /*在线状态小圆点*/
-        .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--offline); }
-        .dot.online { background: var(--online); }
+        /* 状态圆点：绿=在线，暖灰=离线 */
+        .dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--offline); }
+        .dot.online { background: var(--online); box-shadow: 0 0 0 4px rgba(63, 164, 106, .16); }
         .dot.offline { background: var(--offline); }
 
-        /*在线用户胶囊*/
-        .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+        /* 在线胶囊：拟态凸起 */
+        .chips { display: flex; flex-wrap: wrap; gap: 10px; padding: 2px 2px 4px; }
         .chip {
-            display: inline-flex; align-items: center; gap: 6px;
-            padding: 4px 10px; border: none; border-radius: 999px;
-            background: #f2f5ff; color: var(--accent);
-            font-size: 12.5px; cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 15px;
+            border-radius: 999px;
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--accent-deep);
+            background: linear-gradient(145deg, #f7f4ef, #eae6df);
+            box-shadow: 5px 5px 12px var(--shadow-dark), -5px -5px 12px var(--shadow-light);
+            transition: transform .12s ease, box-shadow .12s ease;
         }
-        .chip:hover { background: #e6ecff; }
-        .chip .dot { width: 6px; height: 6px; }
-        .chip.me { background: #eef9f2; color: var(--online); } /*自己的胶囊换个颜色*/
+        .chip:hover { transform: translateY(-1px); box-shadow: 7px 8px 16px var(--shadow-dark), -6px -6px 14px var(--shadow-light); }
+        .chip.me {
+            color: var(--accent-deep);
+            background: linear-gradient(145deg, #e4edf6, #d2e0ed);
+            box-shadow: 5px 5px 12px rgba(120, 140, 160, .28), -5px -5px 12px var(--shadow-light);
+        }
+        .chip .dot { width: 8px; height: 8px; box-shadow: none; }
 
-        /*会话页*/
+        /* ========== 会话页 ========== */
         .chat-head {
-            display: flex; align-items: center; gap: 12px;
-            padding: 10px 0; border-bottom: 1px solid var(--line);
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            padding: 6px 2px 16px;
+            border-bottom: 1px solid var(--line);
         }
-        .chat-title { flex: 1; font-size: 15px; font-weight: 600; }
-        .chat-status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+        .chat-title { flex: 1; font-size: 18px; font-weight: 700; color: var(--ink); }
+        .chat-status { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; color: var(--muted); }
 
-        /*消息区：保留“名字+时间+换行+正文”*/
+        /* 消息区：内凹玻璃面板；消息本身不加框 */
         .messages {
-            height: 50vh; min-height: 220px; overflow-y: auto;
-            padding: 12px 4px;
+            height: min(52vh, 460px);
+            min-height: 240px;
+            overflow-y: auto;
+            margin: 16px 0 14px;
+            padding: 18px 16px;
+            border-radius: 18px;
+            background: rgba(255, 255, 255, .46);
+            border: 1px solid rgba(255, 255, 255, .6);
+            box-shadow:
+                inset 5px 5px 14px rgba(160, 150, 135, .26),
+                inset -5px -5px 14px rgba(255, 255, 255, .9);
+            scrollbar-width: thin;
+            scrollbar-color: rgba(150, 140, 125, .4) transparent;
         }
-        .messages .m { margin: 8px 0; font-size: 14px; word-break: break-word; }
-        .messages .m .who { color: var(--accent); font-weight: 600; }
-        .messages .m.mine .who { color: var(--online); } /*自己的消息名字标绿*/
-        .messages .m .time { color: #b0b4bb; font-size: 11px; margin-left: 6px; }
-        .messages .m .text { display: block; margin-top: 2px; white-space: pre-wrap; color: #333; } /*保留换行*/
+        .messages::-webkit-scrollbar { width: 8px; }
+        .messages::-webkit-scrollbar-thumb { background: rgba(150, 140, 125, .35); border-radius: 8px; }
 
-        /*输入区固定在底部*/
+        /* 消息格式：用户名 时间 / 换行 / 正文；用户名只是文字，没有背景框 */
+        .messages .m { margin: 12px 0; font-size: 16px; word-break: break-word; }
+        .messages .m .who { color: var(--accent-deep); font-weight: 700; } /* 只有颜色和加粗 */
+        .messages .m.mine .who { color: var(--online); } /* 自己的名字：绿 */
+        .messages .m .time { margin-left: 8px; font-size: 12.5px; color: #a39b90; font-variant-numeric: tabular-nums; }
+        .messages .m .text { display: block; margin-top: 3px; color: #4a453f; white-space: pre-wrap; }
+
+        /* 输入区：玻璃吸底 */
         .composer {
-            display: flex; gap: 8px; padding: 10px 0;
-            border-top: 1px solid var(--line);
-            background: #fff; position: sticky; bottom: 0;
+            position: sticky;
+            bottom: 0;
+            display: flex;
+            gap: 12px;
+            padding: 12px;
+            border-radius: 18px;
+            background: rgba(255, 255, 255, .5);
+            border: 1px solid rgba(255, 255, 255, .68);
+            -webkit-backdrop-filter: blur(14px);
+            backdrop-filter: blur(14px);
+            box-shadow: 8px 8px 20px var(--shadow-dark), -8px -8px 20px var(--shadow-light);
         }
         .composer input { flex: 1; margin-top: 0; }
-        .composer button { white-space: nowrap; }
+        .composer .btn-primary { white-space: nowrap; }
+
+        /* ========== 小屏适配 ========== */
+        @media (max-width: 560px) {
+            body { padding: 18px 10px 32px; font-size: 16px; }
+            .shell { padding: 18px 14px; border-radius: 22px; }
+            h1 { font-size: 20px; }
+            .name { font-size: 16px; }
+            .messages { height: 46vh; padding: 14px 12px; }
+            .composer { gap: 8px; padding: 10px; }
+            .btn-primary, .btn-ghost { padding: 10px 18px; }
+        }
     </style>
 </head>
 <body><!-- 页面的内容全部写在这里 -->
     <header class="topbar">
         <h1>chat_lab</h1><!-- 一级大标题 -->
-        <span class="who" id="who" hidden><span id="me-name"></span><button type="button" class="link-btn" id="btn-logout">退出</button></span>
+        <span class="me-pill" id="who" hidden><span id="me-name"></span><button type="button" class="link-btn" id="btn-logout">退出</button></span>
     </header>
 
-    <p class="msg" id="msg"></p><!-- 全局提示/错误区 -->
+    <main class="shell">
+        <p class="msg" id="msg"></p><!-- 全局提示/错误区 -->
 
-    <div id="auth-box"><!-- 未登录时显示 -->
-        <form id="auth-form" autocomplete="on"><!--form表单容器-->
-            <label for="username">用户名</label> <!--for="username"绑定下面 id=username 的输入框-->
-            <input id="username" name="username" maxlength="16" required autocomplete="username"> <!--required 不能为空-->
-            <label for="password">密码</label>
-            <input id="password" name="password" type="password" maxlength="64" required autocomplete="current-password">
-            <div class="row"> <!--开始flex横向布局-->
-                <button type="submit" class="primary" id="btn-login">登录</button>
-                <button type="button" class="ghost" id="btn-register">注册</button>
-            </div>
-        </form>
-        <p class="hint">注意：用户名 1–16 字节，密码 1–64 字节。首次使用请先注册。</p>
-    </div>
-
-    <div id="app" hidden><!-- 登录后的区域 -->
-        <div id="home-view"><!-- 主页：群聊+在线用户+私聊 -->
-
-            <!-- 群聊入口 -->
-            <div class="section">
-                <p class="section-title">群聊</p>
-                <div class="item" id="conv-group" role="button" tabindex="0">
-                    <span class="dot online"></span><!-- 群聊固定绿点 -->
-                    <div class="item-main">
-                        <div class="item-top">
-                            <span class="name">群聊（所有人）</span>
-                            <span class="time" id="group-time"></span>
-                        </div>
-                        <div class="preview" id="group-preview">还没有消息，来和大家一起聊天吧！</div>
-                    </div>
-                    <span class="unread" id="group-unread" hidden>0</span>
+        <div id="auth-box"><!-- 未登录时显示 -->
+            <form id="auth-form" autocomplete="on"><!--form表单容器-->
+                <label for="username">用户名</label> <!--for="username"绑定下面 id=username 的输入框-->
+                <input id="username" name="username" maxlength="16" required autocomplete="username" placeholder="1–16 字节"><!--required 不能为空-->
+                <label for="password">密码</label>
+                <input id="password" name="password" type="password" maxlength="64" required autocomplete="current-password" placeholder="1–64 字节">
+                <div class="row"> <!--开始flex横向布局-->
+                    <button type="submit" class="btn-primary" id="btn-login">登录</button>
+                    <button type="button" class="btn-ghost" id="btn-register">注册</button>
                 </div>
-            </div>
-
-            <!-- 在线用户 -->
-            <div class="section">
-                <p class="section-title">在线 <span id="online-count"></span></p>
-                <div class="chips" id="online-list"></div><!-- 胶囊由 js 生成 -->
-            </div>
-
-            <!-- 私聊（只放有聊天历史的人） -->
-            <div class="section">
-                <p class="section-title">私聊</p>
-                <div id="conv-list"></div><!-- 会话行由 js 生成 -->
-            </div>
-
-            <p class="hint">点在线用户开始私聊；和你私聊过的人会显示在你的私聊列表里。</p>
-        </div>
-
-        
-        <div id="chat-view" hidden><!-- 会话页：群聊和私聊共用 -->
-            <div class="chat-head">
-                <button type="button" class="link-btn" id="btn-back">← 返回</button>
-                <span class="chat-title" id="chat-title"></span>
-                <span class="chat-status"><span class="dot offline" id="chat-dot"></span><span id="chat-status-text"></span></span>
-            </div>
-            <div class="messages" id="msg-list"></div><!-- 消息列表 -->
-            <form class="composer" id="chat-form"><!-- 回车或点发送 -->
-                <input id="chat-input" maxlength="2000" placeholder="输入消息，回车发送" autocomplete="off">
-                <button type="submit" class="primary" id="btn-send">发送</button>
             </form>
+            <p class="hint">用户名 1–16 字节；密码 1–64 字节。首次使用请先注册。</p>
         </div>
-    </div>
+
+        <div id="app" hidden><!-- 登录后的区域 -->
+            <div id="home-view"><!-- 主页：群聊 + 在线用户 + 私聊 -->
+
+                <div class="section"><!-- 群聊入口 -->
+                    <p class="section-title">群聊</p>
+                    <div class="item" id="conv-group" role="button" tabindex="0">
+                        <span class="dot online"></span><!-- 群聊固定绿点 -->
+                        <div class="item-main">
+                            <div class="item-top">
+                                <span class="name">群聊（所有人）</span>
+                                <span class="time" id="group-time"></span>
+                            </div>
+                            <div class="preview" id="group-preview">还没有群聊消息</div>
+                        </div>
+                        <span class="unread" id="group-unread" hidden>0</span>
+                    </div>
+                </div>
+
+                <div class="section"><!-- 在线用户 -->
+                    <p class="section-title">在线 <span id="online-count"></span></p>
+                    <div class="chips" id="online-list"></div><!-- 胶囊由 js 生成 -->
+                </div>
+
+                <div class="section"><!-- 私聊（只放有历史的人） -->
+                    <p class="section-title">私聊</p>
+                    <div id="conv-list"></div><!-- 会话行由 js 生成 -->
+                </div>
+
+                <p class="hint">点在线用户开始私聊；有历史消息的人会一直留在私聊列表里。</p>
+            </div>
+
+            <div id="chat-view" hidden><!-- 会话页：群聊和私聊共用 -->
+                <div class="chat-head">
+                    <button type="button" class="link-btn" id="btn-back">← 返回</button>
+                    <span class="chat-title" id="chat-title"></span>
+                    <span class="chat-status"><span class="dot offline" id="chat-dot"></span><span id="chat-status-text"></span></span>
+                </div>
+                <div class="messages" id="msg-list"></div><!-- 消息列表 -->
+                <form class="composer" id="chat-form"><!-- 回车或点发送 -->
+                    <input id="chat-input" maxlength="2000" placeholder="输入消息，回车发送" autocomplete="off">
+                    <button type="submit" class="btn-primary" id="btn-send">发送</button>
+                </form>
+            </div>
+        </div>
+    </main>
 
     <script src="app.js" defer></script><!-- defer：等整个 HTML 全部解析完毕再运行 -->
 </body>

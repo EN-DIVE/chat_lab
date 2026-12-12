@@ -8,7 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # 第 2 块起服务端用 std::thread，必须有 -pthread
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
-find_package(OpenSSL REQUIRED) # 第二版第三步：密码哈希用 libcrypto 的 SHA-256
+find_package(OpenSSL REQUIRED) 
 
 if(MSVC)
     add_compile_options(/W4)
@@ -48,3 +48,9 @@ add_test(NAME client_e2e
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/client_e2e.sh
                  $<TARGET_FILE:chat_server> $<TARGET_FILE:chat_client>)
 set_tests_properties(client_e2e PROPERTIES TIMEOUT 60)
+
+# 第二版 HTTP API：启动 chat_web_server，用 curl 验证接口
+add_test(NAME http_api
+         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/http_api.sh
+                 $<TARGET_FILE:chat_web_server>)
+set_tests_properties(http_api PROPERTIES TIMEOUT 60)
